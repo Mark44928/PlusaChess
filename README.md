@@ -1,0 +1,70 @@
+# PlusaChess
+
+A cool-looking terminal chess game built with C++17 and [FTXUI](https://github.com/ArthurSonzogni/FTXUI).
+
+## Features
+
+- **Pass & Play** — two humans alternate on the same terminal
+- **vs AI** — play against a minimax AI with alpha-beta pruning
+- Unicode chess pieces with colored board
+- Legal move highlighting, check/checkmate/stalemate detection
+- Castling, en passant, pawn promotion
+- Move entry in standard algebraic notation (`e2e4`, `g1f3`, etc.)
+
+## Build
+
+```sh
+make        # build the binary
+make run    # build and run
+make check  # run smoke tests + syntax check
+```
+
+Requires a C++17 compiler (clang ≥ 5, GCC ≥ 7) and pthread. FTXUI is vendored
+in `third_party/` as an amalgamated header + source — no external dependencies.
+
+## Usage
+
+```sh
+./plusachess
+```
+
+On launch, pick a mode:
+
+- `[1]` Pass & Play
+- `[2]` vs AI (you play White)
+- `[q]` Quit
+
+### Controls
+
+| Key | Action |
+|-----|--------|
+| `a`–`h`, `1`–`8` | Type a move (e.g. `e2e4`) |
+| `Enter` | Submit the typed move |
+| `Backspace` | Delete last character |
+| `Esc` | Clear input |
+| `r` | Restart game |
+| `q` | Quit |
+
+## How to play
+
+Type the origin and destination squares in algebraic notation and press Enter:
+
+```
+e2e4    — pawn from e2 to e4
+g1f3    — knight from g1 to f3
+e1g1    — castle king-side (O-O)
+```
+
+The board highlights:
+- **Yellow** — currently selected square
+- **Green** — last move origin/destination
+- **Blue** — legal destinations for the selected piece
+
+## AI
+
+The AI uses minimax with alpha-beta pruning at depth 2 with a simple
+material + central-control evaluation. It plays Black in vs-AI mode.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

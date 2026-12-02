@@ -1,0 +1,322 @@
+#include "ftxui.hpp"
+
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "chess.h"
+
+using namespace ftxui;
+using namespace plusachess;
+
+namespace {
+
+const std::vector<std::string> PIECE_GLYPHS = {
+    " ",  // Empty
+    "♙",  // White pawn (we color white pieces white, black pieces black)
+    "♘",
+    "♗",
+    "♖",
+    "♕",
+    "♔",
+};
+
+const std::vector<std::string> PIECE_GLYPHS_BLACK = {
+    " ",
+    "♟",
+    "♞",
+    "♝",
+    "♜",
+    "♛",
+    "♚",
+};
+
+std::string glyph(Piece p) {
+    if (p.type == PieceType::Empty) return " ";
+    int idx = static_cast<int>(p.type);
+    if (p.color == Side::White) return PIECE_GLYPHS[idx];
+    return PIECE_GLYPHS_BLACK[idx];
+}
+
+Side squareColor(int r, int c) { return ((r + c) % 2 == 0) ? Side::White : Side::Black; }
+
+// Parse a move in the form "e2e4" or "e2-e4".
+bool parseMove(const ChessBoard& board, const std::string& str, Move& out) {
+    if (str.size() < 4) return false;
+    auto sq = [](char f, char r) -> Square {
+        int c = f - 'a';
+        int row = '8' - r;
+        return {row, c};
+    };
+    Square from = sq(str[0], str[1]);
+    Square to = sq(str[2], str[3]);
+    for (auto& m : board.legalMoves()) {
+        if (m.from == from && m.to == to) { out = m; return true; }
+    }
+    return false;
+}
+
+// Simple minimax AI with alpha-beta, depth 2.
+int evaluate(const ChessBoard& b) {
+    int score = 0;
+    const int val[] = {0, 100, 320, 330, 500, 900, 20000};
+    for (int r = 0; r < 8; ++r)
+        for (int c = 0; c < 8; ++c) {
+            Piece p = b.at({r, c});
+            if (p.type == PieceType::Empty) continue;
+            int v = val[static_cast<int>(p.type)];
+            // Slight central preference.
+            int centerDist = std::abs(r - 3.5) + std::abs(c - 3.5);
+            v += static_cast<int>((7 - centerDist) * 2);
+            score += (p.color == Side::White) ? v : -v;
+        }
+    return score;
+}
+
+int minimax(const ChessBoard& b, int depth, int alpha, int beta, Side side) {
+    if (depth == 0) return evaluate(b);
+    Side cur = b.sideToMove();
+    std::vector<Move> moves = b.legalMoves();
+    if (moves.empty()) {
+        if (b.isCheck(cur)) return (cur == Side::White) ? -100000 : 100000;
+        return 0;
+    }
+    if (side == Side::White) {
+        int best = -100000;
+        for (auto& m : moves) {
+            ChessBoard c = b;
+            c.makeMove(m);
+            best = std::max(best, minimax(c, depth - 1, alpha, beta, side));
+            alpha = std::max(alpha, best);
+            if (beta <= alpha) break;
+        }
+        return best;
+    } else {
+        int best = 100000;
+        for (auto& m : moves) {
+            ChessBoard c = b;
+            c.makeMove(m);
+            best = std::min(best, minimax(c, depth - 1, alpha, beta, side));
+            beta = std::min(beta, best);
+            if (beta <= alpha) break;
+        }
+        return best;
+    }
+}
+
+Move pickAIMove(const ChessBoard& b, Side side) {
+    auto moves = b.legalMoves();
+    if (moves.empty()) return Move{};
+    Move best = moves[0];
+    int bestScore = (side == Side::White) ? -100000 : 100000;
+    for (auto& m : moves) {
+        ChessBoard c = b;
+        c.makeMove(m);
+        int s = minimax(c, 1, -100000, 100000, side);
+        if ((side == Side::White && s > bestScore) || (side == Side::Black && s < bestScore)) {
+            bestScore = s;
+            best = m;
+        }
+    }
+    return best;
+}
+
+}  // namespace
+
+int main() {
+    ChessBoard board;
+    auto screen = ScreenInteractive::Fullscreen();
+
+    enum class Mode { PassAndPlay, VsAI };
+    Mode mode = Mode::PassAndPlay;
+    std::string statusMsg = "Select mode: [1] Pass & Play  [2] vs AI  [q] Quit";
+    std::string inputBuf;
+    bool showMenu = true;
+    Square selected{-1, -1};
+    std::vector<Square> legalTargets;
+    bool gameOver = false;
+    std::string resultStr;
+
+    auto maybeAI = [&]() {
+        if (mode != Mode::VsAI || gameOver) return;
+        if (board.sideToMove() == Side::Black) {
+            Move m = pickAIMove(board, Side::Black);
+            if (m.from.row >= 0) {
+                board.makeMove(m);
+                selected = {-1, -1};
+                legalTargets.clear();
+                inputBuf.clear();
+                Side side = board.sideToMove();
+                if (board.isCheckmate(side)) {
+                    gameOver = true;
+                    resultStr = (side == Side::White ? "Black" : "White") + std::string(" wins by checkmate!");
+                } else if (board.isStalemate(side)) {
+                    gameOver = true;
+                    resultStr = "Draw by stalemate.";
+                } else if (board.isCheck(side)) {
+                    statusMsg = (side == Side::White ? "White" : "Black") + std::string(" is in check!");
+                } else {
+                    statusMsg = (side == Side::White ? "White" : "Black") + std::string(" to move.");
+                }
+            }
+        }
+    };
+
+    auto renderer = Renderer([&] {
+        Elements rows;
+        // Top labels
+        Elements topLabels;
+        for (int c = 0; c < 8; ++c) topLabels.push_back(text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, 4));
+        rows.push_back(hbox(std::move(topLabels)));
+
+        for (int r = 0; r < 8; ++r) {
+            Elements cols;
+            cols.push_back(text(std::string(1, char('1' + (7 - r)))) | center | size(WIDTH, EQUAL, 2));
+            for (int c = 0; c < 8; ++c) {
+                Piece p = board.at({r, c});
+                bool isLight = (squareColor(r, c) == Side::White);
+                Color bg = isLight ? Color::RGB(240, 217, 181) : Color::RGB(181, 136, 99);
+                Color fg = (p.color == Side::White) ? Color::White : Color::Black;
+                if (p.type == PieceType::Empty) fg = isLight ? Color::RGB(80,80,80) : Color::RGB(200,200,200);
+
+                auto cell = text(glyph(p)) | color(fg) | bgcolor(bg) | center | size(WIDTH, EQUAL, 4) | size(HEIGHT, EQUAL, 2);
+
+                if (selected.row == r && selected.col == c)
+                    cell = cell | bgcolor(Color::YellowLight);
+                else if (board.hasLastMove() &&
+                         ((board.lastMove().from.row == r && board.lastMove().from.col == c) ||
+                          (board.lastMove().to.row == r && board.lastMove().to.col == c)))
+                    cell = cell | bgcolor(Color::RGB(180, 220, 140));
+
+                for (auto& t : legalTargets)
+                    if (t.row == r && t.col == c)
+                        cell = cell | bgcolor(Color::BlueLight);
+
+                cols.push_back(cell);
+            }
+            rows.push_back(hbox(std::move(cols)));
+        }
+
+        Elements bottomLabels;
+        for (int c = 0; c < 8; ++c) bottomLabels.push_back(text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, 4));
+        rows.push_back(hbox(std::move(bottomLabels)));
+
+        std::string sideStr = (board.sideToMove() == Side::White) ? "White" : "Black";
+        std::string modeStr = (mode == Mode::PassAndPlay) ? "Pass & Play" : "vs AI";
+
+        Element boardEl = vbox(std::move(rows)) | border | center;
+
+        Element footer;
+        if (showMenu) {
+            footer = text(statusMsg) | center | dim;
+        } else if (gameOver) {
+            footer = text(resultStr + "  [r] Restart  [q] Quit") | center | color(Color::RedLight) | bold;
+        } else {
+            footer = hbox({
+                text(" " + modeStr + " | " + sideStr + " to move | ") | dim,
+                text(inputBuf + "_") | color(Color::CyanLight),
+                text("  [u] Undo not available  [r] Restart  [q] Quit") | dim,
+            }) | center;
+        }
+
+        return vbox({
+                   text("♞ PlusaChess ♞") | bold | center | color(Color::YellowLight),
+                   separator(),
+                   boardEl,
+                   footer,
+               }) | flex;
+    });
+
+    auto component = CatchEvent(renderer, [&](Event event) {
+        if (event == Event::Character('q')) {
+            screen.ExitLoopClosure()();
+            return true;
+        }
+        if (showMenu) {
+            if (event == Event::Character('1')) {
+                mode = Mode::PassAndPlay;
+                showMenu = false;
+                statusMsg = "White to move.";
+                return true;
+            }
+            if (event == Event::Character('2')) {
+                mode = Mode::VsAI;
+                showMenu = false;
+                statusMsg = "White to move. You are White.";
+                return true;
+            }
+            return false;
+        }
+        if (gameOver) {
+            if (event == Event::Character('r')) {
+                board.reset();
+                gameOver = false;
+                selected = {-1, -1};
+                legalTargets.clear();
+                statusMsg = "White to move.";
+                inputBuf.clear();
+                return true;
+            }
+            return false;
+        }
+        if (event == Event::Character('r')) {
+            board.reset();
+            selected = {-1, -1};
+            legalTargets.clear();
+            statusMsg = "White to move.";
+            inputBuf.clear();
+            return true;
+        }
+
+        // Click / keyboard: use input buffer for move entry like "e2e4"
+        if (event.is_character()) {
+            char ch = event.character()[0];
+            if (ch == '\n' || ch == '\r') {
+                Move m;
+                if (parseMove(board, inputBuf, m)) {
+                    board.makeMove(m);
+                    selected = {-1, -1};
+                    legalTargets.clear();
+                    inputBuf.clear();
+                    Side side = board.sideToMove();
+                    if (board.isCheckmate(side)) {
+                        gameOver = true;
+                        resultStr = (side == Side::White ? "Black" : "White") + std::string(" wins by checkmate!");
+                    } else if (board.isStalemate(side)) {
+                        gameOver = true;
+                        resultStr = "Draw by stalemate.";
+                    } else if (board.isCheck(side)) {
+                        statusMsg = (side == Side::White ? "White" : "Black") + std::string(" is in check!");
+                    } else {
+                        statusMsg = (side == Side::White ? "White" : "Black") + std::string(" to move.");
+                    }
+                    maybeAI();
+                } else {
+                    statusMsg = "Illegal move. Try again (e.g. e2e4).";
+                    inputBuf.clear();
+                }
+                return true;
+            }
+            if (ch == 127 || ch == 8) {  // backspace
+                if (!inputBuf.empty()) inputBuf.pop_back();
+                return true;
+            }
+            if ((ch >= 'a' && ch <= 'h') || (ch >= '1' && ch <= '8')) {
+                if (inputBuf.size() < 4) inputBuf += ch;
+                return true;
+            }
+        }
+        // Escape clears selection
+        if (event == Event::Escape) {
+            selected = {-1, -1};
+            legalTargets.clear();
+            inputBuf.clear();
+            return true;
+        }
+        return false;
+    });
+
+    screen.Loop(component);
+    return 0;
+}

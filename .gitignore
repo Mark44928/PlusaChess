@@ -1,0 +1,17 @@
+# Build artifacts
+*.o
+plusachess
+*.out
+
+# CMake
+build/
+cmake-build-*/
+
+# Editor
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
