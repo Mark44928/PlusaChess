@@ -30,7 +30,7 @@ inline bool operator==(const Square& a, const Square& b) {
 struct Move {
     Square from;
     Square to;
-    PieceType promotion = PieceType::Queen;  // for pawn promotion
+    PieceType promotion = PieceType::Empty;  // set for pawn promotion
     bool castle = false;                     // king-side or queen-side
     bool enPassant = false;
 };
@@ -53,6 +53,9 @@ public:
     Side sideToMove() const { return side_; }
     void setSideToMove(Side c) { side_ = c; }
 
+    // Direct square access (used by tests to set up positions).
+    void setPiece(int r, int c, Piece p) { board_[r][c] = p; }
+
     // Generate all legal moves for the current position.
     std::vector<Move> legalMoves() const;
     std::vector<Move> legalMovesForColor(Side c) const;
@@ -63,6 +66,12 @@ public:
     bool isCheck(Side c) const;
     bool isCheckmate(Side c) const;
     bool isStalemate(Side c) const;
+
+    // Draw rules (FIDE 5.2.2 / 9.2 / 9.3).
+    bool insufficientMaterial() const;  // dead position: no mate possible
+    int halfmoveClock() const { return halfmoveClock_; }  // plies since pawn move/capture
+    // Position identity for repetition (board + side + castling + en passant).
+    std::string positionKey() const;
 
     // FEN-like simple serialization for the smoke test.
     std::string fen() const;
@@ -76,6 +85,7 @@ private:
     Side side_ = Side::White;
     Move last_;
     bool hasLast_ = false;
+    int halfmoveClock_ = 0;
 
     // Castling rights.
     bool wK_ = true, wQ_ = true, bK_ = true, bQ_ = true;
@@ -88,7 +98,6 @@ private:
     bool inCheckAfterMake(const Move& m, Side c) const;
     PieceType pieceAt(int r, int c) const;
     Side colorAt(int r, int c) const;
-    void setPiece(int r, int c, Piece p);
     const char* pieceChar(Piece p) const;
 };
 

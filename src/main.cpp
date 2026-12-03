@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -127,6 +128,61 @@ int main() {
     bool gameOver = false;
     std::string resultStr;
     bool moveError = false;  // show last status in red (wrong/incomplete move)
+    std::map<std::string, int> posHistory;  // repetition counting (FIDE 9.2)
+    bool awaitingPromotion = false;         // human pawn reached last rank
+    Move pendingPromotion;                  // the move awaiting a piece choice
+
+    // Record the current position and return how many times it has occurred.
+    auto recordPosition = [&]() {
+        return ++posHistory[board.positionKey()];
+    };
+
+    // After a move, detect automatic draws (dead position, 50-move, repetition).
+    // Returns true and sets resultStr if the game is drawn.
+    auto checkDraw = [&]() -> bool {
+        if (board.insufficientMaterial()) {
+            resultStr = "Draw: insufficient material.";
+            return true;
+        }
+        if (board.halfmoveClock() >= 100) {  // 50 moves by each side
+            resultStr = "Draw: fifty-move rule.";
+            return true;
+        }
+        if (posHistory[board.positionKey()] >= 3) {
+            resultStr = "Draw: threefold repetition.";
+            return true;
+        }
+        return false;
+    };
+
+    // Set status/result after a move: checkmate, stalemate, then automatic draws.
+    auto postMoveStatus = [&]() {
+        Side side = board.sideToMove();
+        if (board.isCheckmate(side)) {
+            gameOver = true;
+            resultStr = (side == Side::White ? "Black" : "White") + std::string(" wins by checkmate!");
+        } else if (board.isStalemate(side)) {
+            gameOver = true;
+            resultStr = "Draw by stalemate.";
+        } else if (checkDraw()) {
+            gameOver = true;
+        } else if (board.isCheck(side)) {
+            statusMsg = (side == Side::White ? "White" : "Black") + std::string(" is in check!");
+        } else {
+            statusMsg = (side == Side::White ? "White" : "Black") + std::string(" to move.");
+        }
+    };
+
+    // Apply a human move and update status. Caller invokes maybeAI() afterwards.
+    auto commitMove = [&](const Move& m) {
+        board.makeMove(m);
+        recordPosition();
+        selected = {-1, -1};
+        legalTargets.clear();
+        inputBuf.clear();
+        moveError = false;
+        postMoveStatus();
+    };
 
     auto maybeAI = [&]() {
         if (mode != Mode::VsAI || gameOver) return;
@@ -134,21 +190,11 @@ int main() {
             Move m = pickAIMove(board, Side::Black);
             if (m.from.row >= 0) {
                 board.makeMove(m);
+                recordPosition();
                 selected = {-1, -1};
                 legalTargets.clear();
                 inputBuf.clear();
-                Side side = board.sideToMove();
-                if (board.isCheckmate(side)) {
-                    gameOver = true;
-                    resultStr = (side == Side::White ? "Black" : "White") + std::string(" wins by checkmate!");
-                } else if (board.isStalemate(side)) {
-                    gameOver = true;
-                    resultStr = "Draw by stalemate.";
-                } else if (board.isCheck(side)) {
-                    statusMsg = (side == Side::White ? "White" : "Black") + std::string(" is in check!");
-                } else {
-                    statusMsg = (side == Side::White ? "White" : "Black") + std::string(" to move.");
-                }
+                postMoveStatus();
             }
         }
     };
@@ -215,6 +261,8 @@ int main() {
             footer = text(statusMsg) | center | dim;
         } else if (gameOver) {
             footer = text(resultStr + "  [r] Restart  [q] Quit") | center | color(Color::RedLight) | bold;
+        } else if (awaitingPromotion) {
+            footer = text(statusMsg) | center | color(Color::YellowLight) | bold;
         } else {
             Element status = text(inputBuf + "_") | color(Color::CyanLight);
             Element hint = text("  [Enter] move  [Bksp] edit  [s] Resign  [r] Restart  [q] Quit") | dim;
@@ -251,6 +299,8 @@ int main() {
                 showMenu = false;
                 statusMsg = "White to move.";
                 moveError = false;
+                posHistory.clear();
+                recordPosition();
                 return true;
             }
             if (event == Event::Character('2')) {
@@ -258,6 +308,8 @@ int main() {
                 showMenu = false;
                 statusMsg = "White to move. You are White.";
                 moveError = false;
+                posHistory.clear();
+                recordPosition();
                 return true;
             }
             return false;
@@ -271,6 +323,8 @@ int main() {
                 statusMsg = "White to move.";
                 inputBuf.clear();
                 moveError = false;
+                posHistory.clear();
+                recordPosition();
                 return true;
             }
             return false;
@@ -282,6 +336,8 @@ int main() {
             statusMsg = "White to move.";
             inputBuf.clear();
             moveError = false;
+            posHistory.clear();
+            recordPosition();
             return true;
         }
         // Resign: current side concedes, board resets, back to the mode menu.
@@ -303,24 +359,16 @@ int main() {
         if (event == Event::Return) {
             Move m;
             if (parseMove(board, inputBuf, m)) {
-                board.makeMove(m);
-                selected = {-1, -1};
-                legalTargets.clear();
-                inputBuf.clear();
-                moveError = false;
-                Side side = board.sideToMove();
-                if (board.isCheckmate(side)) {
-                    gameOver = true;
-                    resultStr = (side == Side::White ? "Black" : "White") + std::string(" wins by checkmate!");
-                } else if (board.isStalemate(side)) {
-                    gameOver = true;
-                    resultStr = "Draw by stalemate.";
-                } else if (board.isCheck(side)) {
-                    statusMsg = (side == Side::White ? "White" : "Black") + std::string(" is in check!");
+                // A pawn reaching the last rank needs a piece choice first.
+                if (m.promotion != PieceType::Empty) {
+                    awaitingPromotion = true;
+                    pendingPromotion = m;
+                    statusMsg = "Promote pawn: [q] Queen  [r] Rook  [b] Bishop  [n] Knight";
+                    moveError = false;
                 } else {
-                    statusMsg = (side == Side::White ? "White" : "Black") + std::string(" to move.");
+                    commitMove(m);
+                    maybeAI();
                 }
-                maybeAI();
             } else {
                 statusMsg = inputBuf.empty() ? "Type a move first (e.g. e2e4)."
                                              : "Illegal move: " + inputBuf + " (e.g. e2e4).";
@@ -328,6 +376,29 @@ int main() {
                 inputBuf.clear();
             }
             return true;
+        }
+        // Promotion piece choice.
+        if (awaitingPromotion) {
+            PieceType choice = PieceType::Empty;
+            if (event == Event::Character('q')) choice = PieceType::Queen;
+            else if (event == Event::Character('r')) choice = PieceType::Rook;
+            else if (event == Event::Character('b')) choice = PieceType::Bishop;
+            else if (event == Event::Character('n')) choice = PieceType::Knight;
+            if (choice != PieceType::Empty) {
+                pendingPromotion.promotion = choice;
+                awaitingPromotion = false;
+                commitMove(pendingPromotion);
+                maybeAI();
+                return true;
+            }
+            if (event == Event::Escape) {  // cancel promotion
+                awaitingPromotion = false;
+                inputBuf.clear();
+                statusMsg = "Promotion cancelled.";
+                moveError = false;
+                return true;
+            }
+            return false;
         }
         // Backspace: Event::Backspace on most terminals, raw 127/8 on others.
         if (event == Event::Backspace) {

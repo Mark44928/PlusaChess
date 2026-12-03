@@ -8,7 +8,8 @@ A cool-looking terminal chess game built with C++17 and [FTXUI](https://github.c
 - **vs AI** — play against a minimax AI with alpha-beta pruning
 - Unicode chess pieces with colored board
 - Legal move highlighting, check/checkmate/stalemate detection
-- Castling, en passant, pawn promotion
+- Castling, en passant, and pawn promotion with piece choice (underpromotion)
+- Official draw rules: insufficient material, threefold repetition, fifty-move rule
 - Move entry in standard algebraic notation (`e2e4`, `g1f3`, etc.)
 
 ## Build

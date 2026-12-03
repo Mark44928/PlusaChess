@@ -62,6 +62,23 @@ int main() {
     b.makeMove(m);
     assert(b.sideToMove() == Side::Black);
     assert(b.legalMoves().size() == 20);
+    // Halfmove clock: pawn move resets it to 0.
+    assert(b.halfmoveClock() == 0);
+    // Position key includes side to move.
+    assert(b.positionKey().find(" b") != std::string::npos);
+
+    // Insufficient material: king vs king is a dead position.
+    ChessBoard k;
+    for (int r = 0; r < 8; ++r)
+        for (int c = 0; c < 8; ++c)
+            k.setPiece(r, c, Piece{PieceType::Empty, Side::White});
+    k.setPiece(0, 0, Piece{PieceType::King, Side::White});
+    k.setPiece(7, 7, Piece{PieceType::King, Side::Black});
+    assert(k.insufficientMaterial());
+    // Add a white rook: mate is possible, so not insufficient.
+    k.setPiece(7, 6, Piece{PieceType::Rook, Side::White});
+    assert(!k.insufficientMaterial());
+
     std::cout << "chess module OK\n";
     return 0;
 }

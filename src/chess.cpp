@@ -32,11 +32,11 @@ void ChessBoard::reset() {
     hasEnPassant_ = false;
     enPassantTarget_ = {-1, -1};
     hasLast_ = false;
+    halfmoveClock_ = 0;
 }
 
 PieceType ChessBoard::pieceAt(int r, int c) const { return board_[r][c].type; }
 Side ChessBoard::colorAt(int r, int c) const { return board_[r][c].color; }
-void ChessBoard::setPiece(int r, int c, Piece p) { board_[r][c] = p; }
 
 bool ChessBoard::isSquareAttacked(Square sq, Side byColor) const {
     // Pawn attacks
@@ -256,6 +256,12 @@ void ChessBoard::makeMoveUnchecked(const Move& m) {
         enPassantTarget_ = {(m.to.row + m.from.row) / 2, m.from.col};
     }
 
+    // Fifty-move clock: reset on pawn move or capture, else increment.
+    if (moving.type == PieceType::Pawn || captured.type != PieceType::Empty || m.enPassant)
+        halfmoveClock_ = 0;
+    else
+        ++halfmoveClock_;
+
     last_ = m;
     hasLast_ = true;
     side_ = (moving.color == Side::White) ? Side::Black : Side::White;
@@ -317,6 +323,69 @@ std::string ChessBoard::fen() const {
         if (r < 7) os << '/';
     }
     os << (side_ == Side::White ? " w" : " b");
+    return os.str();
+}
+
+bool ChessBoard::insufficientMaterial() const {
+    // Dead position (FIDE 5.2.2): neither side can possibly mate.
+    int bishopsW = 0, bishopsB = 0, knightsW = 0, knightsB = 0;
+    int bishopSquareColorW = -1, bishopSquareColorB = -1;
+    int total = 0;
+    for (int r = 0; r < 8; ++r)
+        for (int c = 0; c < 8; ++c) {
+            Piece p = at({r, c});
+            if (p.type == PieceType::Empty) continue;
+            ++total;
+            switch (p.type) {
+                case PieceType::Bishop:
+                    if (p.color == Side::White) { ++bishopsW; bishopSquareColorW = (r + c) & 1; }
+                    else { ++bishopsB; bishopSquareColorB = (r + c) & 1; }
+                    break;
+                case PieceType::Knight:
+                    if (p.color == Side::White) ++knightsW; else ++knightsB;
+                    break;
+                case PieceType::Pawn:
+                case PieceType::Rook:
+                case PieceType::Queen:
+                    return false;  // mating material present
+                default:
+                    break;
+            }
+        }
+    // Only kings.
+    if (total == 2) return true;
+    // King + single minor vs king.
+    if (total == 3 && (bishopsW + bishopsB + knightsW + knightsB) == 1) return true;
+    // King + bishop(s) all on same color vs king + bishop(s) all on same color:
+    // no mate possible if every bishop sits on the same square color.
+    if (knightsW == 0 && knightsB == 0 && bishopsW > 0 && bishopsB > 0) {
+        if (bishopSquareColorW == bishopSquareColorB) {
+            // All bishops (both sides) on one color -> dead.
+            bool allSame = true;
+            for (int r = 0; r < 8 && allSame; ++r)
+                for (int c = 0; c < 8 && allSame; ++c) {
+                    Piece p = at({r, c});
+                    if (p.type == PieceType::Bishop && ((r + c) & 1) != bishopSquareColorW)
+                        allSame = false;
+                }
+            if (allSame) return true;
+        }
+    }
+    // Two knights vs king is NOT auto-draw (mate possible on a blunder).
+    return false;
+}
+
+std::string ChessBoard::positionKey() const {
+    // Board + side + castling rights + en passant (FIDE 9.2.3).
+    std::ostringstream os;
+    os << fen();  // includes board + side
+    os << ' ';
+    os << (wK_ ? 'K' : '-') << (wQ_ ? 'Q' : '-') << (bK_ ? 'k' : '-') << (bQ_ ? 'q' : '-');
+    os << ' ';
+    if (hasEnPassant_)
+        os << char('a' + enPassantTarget_.col) << (8 - enPassantTarget_.row);
+    else
+        os << '-';
     return os.str();
 }
 
