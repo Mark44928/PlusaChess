@@ -155,6 +155,7 @@ int main() {
     auto renderer = Renderer([&] {
         const int CELL_W = 3;
         Elements rows;
+
         // Top labels: blank corner + file letters aligned over cells.
         Elements topLabels;
         topLabels.push_back(text(" ") | size(WIDTH, EQUAL, 2));
@@ -169,10 +170,9 @@ int main() {
                 Piece p = board.at({r, c});
                 bool isLight = (squareColor(r, c) == Side::White);
                 Color bg = isLight ? Color::RGB(150, 120, 80) : Color::RGB(95, 72, 48);
-                Color fg = (p.color == Side::White) ? Color::White : Color::Black;
-                if (p.type == PieceType::Empty) fg = isLight ? Color::RGB(110, 88, 58) : Color::RGB(130, 105, 72);
 
-                auto cell = text(glyph(p)) | color(fg) | bgcolor(bg) | center | size(WIDTH, EQUAL, CELL_W);
+                Color fg = (p.color == Side::White) ? Color::White : Color::Black;
+                Element cell = text(glyph(p)) | color(fg) | bgcolor(bg) | center | size(WIDTH, EQUAL, CELL_W);
 
                 if (selected.row == r && selected.col == c)
                     cell = cell | bgcolor(Color::YellowLight);
