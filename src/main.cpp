@@ -12,18 +12,9 @@ using namespace plusachess;
 
 namespace {
 
+// Solid glyphs for both colors; the foreground color distinguishes the side.
 const std::vector<std::string> PIECE_GLYPHS = {
     " ",  // Empty
-    "♙",  // White pawn (we color white pieces white, black pieces black)
-    "♘",
-    "♗",
-    "♖",
-    "♕",
-    "♔",
-};
-
-const std::vector<std::string> PIECE_GLYPHS_BLACK = {
-    " ",
     "♟",
     "♞",
     "♝",
@@ -34,9 +25,7 @@ const std::vector<std::string> PIECE_GLYPHS_BLACK = {
 
 std::string glyph(Piece p) {
     if (p.type == PieceType::Empty) return " ";
-    int idx = static_cast<int>(p.type);
-    if (p.color == Side::White) return PIECE_GLYPHS[idx];
-    return PIECE_GLYPHS_BLACK[idx];
+    return PIECE_GLYPHS[static_cast<int>(p.type)];
 }
 
 Side squareColor(int r, int c) { return ((r + c) % 2 == 0) ? Side::White : Side::Black; }
@@ -179,9 +168,9 @@ int main() {
             for (int c = 0; c < 8; ++c) {
                 Piece p = board.at({r, c});
                 bool isLight = (squareColor(r, c) == Side::White);
-                Color bg = isLight ? Color::RGB(240, 217, 181) : Color::RGB(181, 136, 99);
+                Color bg = isLight ? Color::RGB(150, 120, 80) : Color::RGB(95, 72, 48);
                 Color fg = (p.color == Side::White) ? Color::White : Color::Black;
-                if (p.type == PieceType::Empty) fg = isLight ? Color::RGB(80,80,80) : Color::RGB(200,200,200);
+                if (p.type == PieceType::Empty) fg = isLight ? Color::RGB(110, 88, 58) : Color::RGB(130, 105, 72);
 
                 auto cell = text(glyph(p)) | color(fg) | bgcolor(bg) | center | size(WIDTH, EQUAL, CELL_W);
 
@@ -231,7 +220,7 @@ int main() {
                    separator(),
                    boardEl,
                    footer,
-               }) | flex;
+               });
     });
 
     auto component = CatchEvent(renderer, [&](Event event) {
