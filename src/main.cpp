@@ -220,7 +220,7 @@ int main() {
                    separator(),
                    boardEl,
                    footer,
-               });
+               }) | center;
     });
 
     auto component = CatchEvent(renderer, [&](Event event) {
