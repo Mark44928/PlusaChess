@@ -1,6 +1,12 @@
 # PlusaChess
 
+[![CI](https://github.com/Mark44928/PlusaChess/actions/workflows/ci.yml/badge.svg)](https://github.com/Mark44928/PlusaChess/actions/workflows/ci.yml)
+[![Pages](https://github.com/Mark44928/PlusaChess/actions/workflows/pages.yml/badge.svg)](https://github.com/Mark44928/PlusaChess/actions/workflows/pages.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 A cool-looking terminal chess game built with C++17 and [FTXUI](https://github.com/ArthurSonzogni/FTXUI).
+
+![Board](docs/screenshot.txt)
 
 ## Features
 
@@ -22,6 +28,14 @@ make check  # run smoke tests + syntax check
 
 Requires a C++17 compiler (clang ≥ 5, GCC ≥ 7) and pthread. FTXUI is vendored
 in `third_party/` as an amalgamated header + source — no external dependencies.
+
+## Install
+
+```sh
+./install.sh                 # build and install to $PREFIX (or ~/.local)
+./install.sh --prefix DIR    # install elsewhere
+./install.sh --uninstall     # remove a recorded install
+```
 
 ## Usage
 

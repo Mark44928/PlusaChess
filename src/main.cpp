@@ -265,7 +265,7 @@ int main() {
             footer = text(statusMsg) | center | color(Color::YellowLight) | bold;
         } else {
             Element status = text(inputBuf + "_") | color(Color::CyanLight);
-            Element hint = text("  [Enter] move  [Bksp] edit  [s] Resign  [r] Restart  [q] Quit") | dim;
+            Element hint = text("  [Enter]move [Bksp]edit [s]resign [r]restart [q]quit") | dim;
             if (moveError) {
                 footer = hbox({
                     text(" " + modeStr + " | " + sideStr + " | ") | dim,

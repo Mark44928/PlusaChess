@@ -21,14 +21,19 @@ make run      # build and play
 
 ```
 src/
-  chess.h      — board representation, move generation, check/checkmate
+  chess.h      — board representation, move generation, check/checkmate/draws
   chess.cpp    — chess engine implementation
   main.cpp     — FTXUI rendering, input handling, AI, game loop
 third_party/
   ftxui.hpp    — FTXUI amalgamated header (v7.0.0)
   ftxui.cpp    — FTXUI amalgamated source
 tests/
-  smoke.sh     — renders title + chess module unit test
+  smoke.sh         — chess module unit tests + TTY render check
+  install-smoke.sh — install.sh dry-run/install/uninstall
+.github/workflows/ — ci.yml (make check) + pages.yml (GitHub Pages)
+docs/          — screenshot.txt
+install.sh     — build + install with manifest and safe uninstall
+index.html · robots.txt · sitemap.xml — GitHub Pages landing
 Makefile
 ```
 
