@@ -1,7 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/env bash
 # Installer smoke test — dry-run install and uninstall-safety, no root needed.
 set -euo pipefail
-TMPDIR="${TMPDIR:-/data/data/com.termux/files/usr/tmp}"
+# Respect $TMPDIR when set (Termux); fall back to /tmp on Linux CI runners.
+TMPDIR="${TMPDIR:-/tmp}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 PREFIX_SANDBOX="$TMPDIR/plusachess-install-test"
 rm -rf "$PREFIX_SANDBOX"; mkdir -p "$PREFIX_SANDBOX/bin"
