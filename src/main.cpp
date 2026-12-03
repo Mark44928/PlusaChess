@@ -217,7 +217,7 @@ int main() {
             footer = text(resultStr + "  [r] Restart  [q] Quit") | center | color(Color::RedLight) | bold;
         } else {
             Element status = text(inputBuf + "_") | color(Color::CyanLight);
-            Element hint = text("  [Enter] move  [Bksp] edit  [r] Restart  [q] Quit") | dim;
+            Element hint = text("  [Enter] move  [Bksp] edit  [s] Resign  [r] Restart  [q] Quit") | dim;
             if (moveError) {
                 footer = hbox({
                     text(" " + modeStr + " | " + sideStr + " | ") | dim,
@@ -282,6 +282,18 @@ int main() {
             statusMsg = "White to move.";
             inputBuf.clear();
             moveError = false;
+            return true;
+        }
+        // Resign: current side concedes, board resets, back to the mode menu.
+        if (event == Event::Character('s')) {
+            board.reset();
+            selected = {-1, -1};
+            legalTargets.clear();
+            inputBuf.clear();
+            gameOver = false;
+            moveError = false;
+            showMenu = true;
+            statusMsg = "Game resigned. Select mode: [1] Pass & Play  [2] vs AI  [q] Quit";
             return true;
         }
 
