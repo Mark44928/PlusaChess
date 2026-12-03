@@ -164,10 +164,13 @@ int main() {
     };
 
     auto renderer = Renderer([&] {
+        const int CELL_W = 3;
         Elements rows;
-        // Top labels
+        // Top labels: blank corner + file letters aligned over cells.
         Elements topLabels;
-        for (int c = 0; c < 8; ++c) topLabels.push_back(text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, 4));
+        topLabels.push_back(text(" ") | size(WIDTH, EQUAL, 2));
+        for (int c = 0; c < 8; ++c)
+            topLabels.push_back(text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, CELL_W));
         rows.push_back(hbox(std::move(topLabels)));
 
         for (int r = 0; r < 8; ++r) {
@@ -180,7 +183,7 @@ int main() {
                 Color fg = (p.color == Side::White) ? Color::White : Color::Black;
                 if (p.type == PieceType::Empty) fg = isLight ? Color::RGB(80,80,80) : Color::RGB(200,200,200);
 
-                auto cell = text(glyph(p)) | color(fg) | bgcolor(bg) | center | size(WIDTH, EQUAL, 4) | size(HEIGHT, EQUAL, 2);
+                auto cell = text(glyph(p)) | color(fg) | bgcolor(bg) | center | size(WIDTH, EQUAL, CELL_W);
 
                 if (selected.row == r && selected.col == c)
                     cell = cell | bgcolor(Color::YellowLight);
@@ -198,8 +201,11 @@ int main() {
             rows.push_back(hbox(std::move(cols)));
         }
 
+        // Bottom labels: blank corner + file letters.
         Elements bottomLabels;
-        for (int c = 0; c < 8; ++c) bottomLabels.push_back(text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, 4));
+        bottomLabels.push_back(text(" ") | size(WIDTH, EQUAL, 2));
+        for (int c = 0; c < 8; ++c)
+            bottomLabels.push_back(text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, CELL_W));
         rows.push_back(hbox(std::move(bottomLabels)));
 
         std::string sideStr = (board.sideToMove() == Side::White) ? "White" : "Black";
