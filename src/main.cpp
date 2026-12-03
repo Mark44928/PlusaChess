@@ -169,17 +169,24 @@ int main() {
             for (int c = 0; c < 8; ++c) {
                 Piece p = board.at({r, c});
                 bool isLight = (squareColor(r, c) == Side::White);
-                Color bg = isLight ? Color::RGB(150, 120, 80) : Color::RGB(95, 72, 48);
+                // 16-color palette so squares render on any terminal (no truecolor
+                // fallback to default background, which looked like gaps).
+                Color bg = isLight ? Color::BlueLight : Color::Blue;
 
                 Color fg = (p.color == Side::White) ? Color::White : Color::Black;
-                Element cell = text(glyph(p)) | color(fg) | bgcolor(bg) | center | size(WIDTH, EQUAL, CELL_W);
+                // Pad the glyph with spaces to the cell width so the background
+                // color fills every column (size() padding uses the default bg,
+                // which showed up as vertical gaps between squares). Chess glyphs
+                // are one column wide, so " X " fills a width-3 cell.
+                std::string padded = " " + glyph(p) + " ";
+                Element cell = text(padded) | color(fg) | bgcolor(bg) | size(WIDTH, EQUAL, CELL_W);
 
                 if (selected.row == r && selected.col == c)
                     cell = cell | bgcolor(Color::YellowLight);
                 else if (board.hasLastMove() &&
                          ((board.lastMove().from.row == r && board.lastMove().from.col == c) ||
                           (board.lastMove().to.row == r && board.lastMove().to.col == c)))
-                    cell = cell | bgcolor(Color::RGB(180, 220, 140));
+                    cell = cell | bgcolor(Color::GreenLight);
 
                 for (auto& t : legalTargets)
                     if (t.row == r && t.col == c)
