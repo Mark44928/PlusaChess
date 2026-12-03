@@ -126,6 +126,7 @@ int main() {
     std::vector<Square> legalTargets;
     bool gameOver = false;
     std::string resultStr;
+    bool moveError = false;  // show last status in red (wrong/incomplete move)
 
     auto maybeAI = [&]() {
         if (mode != Mode::VsAI || gameOver) return;
@@ -215,11 +216,20 @@ int main() {
         } else if (gameOver) {
             footer = text(resultStr + "  [r] Restart  [q] Quit") | center | color(Color::RedLight) | bold;
         } else {
-            footer = hbox({
-                text(" " + modeStr + " | " + sideStr + " to move | ") | dim,
-                text(inputBuf + "_") | color(Color::CyanLight),
-                text("  [u] Undo not available  [r] Restart  [q] Quit") | dim,
-            }) | center;
+            Element status = text(inputBuf + "_") | color(Color::CyanLight);
+            Element hint = text("  [Enter] move  [Bksp] edit  [r] Restart  [q] Quit") | dim;
+            if (moveError) {
+                footer = hbox({
+                    text(" " + modeStr + " | " + sideStr + " | ") | dim,
+                    text(statusMsg) | color(Color::RedLight) | bold,
+                }) | center;
+            } else {
+                footer = hbox({
+                    text(" " + modeStr + " | " + sideStr + " to move | ") | dim,
+                    status,
+                    hint,
+                }) | center;
+            }
         }
 
         return vbox({
@@ -240,12 +250,14 @@ int main() {
                 mode = Mode::PassAndPlay;
                 showMenu = false;
                 statusMsg = "White to move.";
+                moveError = false;
                 return true;
             }
             if (event == Event::Character('2')) {
                 mode = Mode::VsAI;
                 showMenu = false;
                 statusMsg = "White to move. You are White.";
+                moveError = false;
                 return true;
             }
             return false;
@@ -258,6 +270,7 @@ int main() {
                 legalTargets.clear();
                 statusMsg = "White to move.";
                 inputBuf.clear();
+                moveError = false;
                 return true;
             }
             return false;
@@ -268,6 +281,7 @@ int main() {
             legalTargets.clear();
             statusMsg = "White to move.";
             inputBuf.clear();
+            moveError = false;
             return true;
         }
 
@@ -281,6 +295,7 @@ int main() {
                 selected = {-1, -1};
                 legalTargets.clear();
                 inputBuf.clear();
+                moveError = false;
                 Side side = board.sideToMove();
                 if (board.isCheckmate(side)) {
                     gameOver = true;
@@ -295,19 +310,29 @@ int main() {
                 }
                 maybeAI();
             } else {
-                statusMsg = inputBuf.empty() ? "Type a move first (e.g. e2e4)." : "Illegal move. Try again (e.g. e2e4).";
+                statusMsg = inputBuf.empty() ? "Type a move first (e.g. e2e4)."
+                                             : "Illegal move: " + inputBuf + " (e.g. e2e4).";
+                moveError = true;
                 inputBuf.clear();
             }
             return true;
         }
+        // Backspace: Event::Backspace on most terminals, raw 127/8 on others.
+        if (event == Event::Backspace) {
+            if (!inputBuf.empty()) inputBuf.pop_back();
+            moveError = false;
+            return true;
+        }
         if (event.is_character()) {
             char ch = event.character()[0];
-            if (ch == 127 || ch == 8) {  // backspace
+            if (ch == 127 || ch == 8) {  // backspace fallback
                 if (!inputBuf.empty()) inputBuf.pop_back();
+                moveError = false;
                 return true;
             }
             if ((ch >= 'a' && ch <= 'h') || (ch >= '1' && ch <= '8')) {
                 if (inputBuf.size() < 4) inputBuf += ch;
+                moveError = false;
                 return true;
             }
         }
@@ -316,6 +341,7 @@ int main() {
             selected = {-1, -1};
             legalTargets.clear();
             inputBuf.clear();
+            moveError = false;
             return true;
         }
         return false;
