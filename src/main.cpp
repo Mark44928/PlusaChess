@@ -272,34 +272,36 @@ int main() {
         }
 
         // Click / keyboard: use input buffer for move entry like "e2e4"
+        // Enter arrives as Event::Return (not a '\n' character), so handle it
+        // before the character branch.
+        if (event == Event::Return) {
+            Move m;
+            if (parseMove(board, inputBuf, m)) {
+                board.makeMove(m);
+                selected = {-1, -1};
+                legalTargets.clear();
+                inputBuf.clear();
+                Side side = board.sideToMove();
+                if (board.isCheckmate(side)) {
+                    gameOver = true;
+                    resultStr = (side == Side::White ? "Black" : "White") + std::string(" wins by checkmate!");
+                } else if (board.isStalemate(side)) {
+                    gameOver = true;
+                    resultStr = "Draw by stalemate.";
+                } else if (board.isCheck(side)) {
+                    statusMsg = (side == Side::White ? "White" : "Black") + std::string(" is in check!");
+                } else {
+                    statusMsg = (side == Side::White ? "White" : "Black") + std::string(" to move.");
+                }
+                maybeAI();
+            } else {
+                statusMsg = inputBuf.empty() ? "Type a move first (e.g. e2e4)." : "Illegal move. Try again (e.g. e2e4).";
+                inputBuf.clear();
+            }
+            return true;
+        }
         if (event.is_character()) {
             char ch = event.character()[0];
-            if (ch == '\n' || ch == '\r') {
-                Move m;
-                if (parseMove(board, inputBuf, m)) {
-                    board.makeMove(m);
-                    selected = {-1, -1};
-                    legalTargets.clear();
-                    inputBuf.clear();
-                    Side side = board.sideToMove();
-                    if (board.isCheckmate(side)) {
-                        gameOver = true;
-                        resultStr = (side == Side::White ? "Black" : "White") + std::string(" wins by checkmate!");
-                    } else if (board.isStalemate(side)) {
-                        gameOver = true;
-                        resultStr = "Draw by stalemate.";
-                    } else if (board.isCheck(side)) {
-                        statusMsg = (side == Side::White ? "White" : "Black") + std::string(" is in check!");
-                    } else {
-                        statusMsg = (side == Side::White ? "White" : "Black") + std::string(" to move.");
-                    }
-                    maybeAI();
-                } else {
-                    statusMsg = "Illegal move. Try again (e.g. e2e4).";
-                    inputBuf.clear();
-                }
-                return true;
-            }
             if (ch == 127 || ch == 8) {  // backspace
                 if (!inputBuf.empty()) inputBuf.pop_back();
                 return true;
