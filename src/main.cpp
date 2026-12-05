@@ -13,6 +13,10 @@ using namespace plusachess;
 
 namespace {
 
+// Score magnitude treated as +/- infinity by the minimax search (a mate sits
+// beyond any real evaluation, so it always wins the comparison).
+constexpr int MATE_SCORE = 100000;
+
 // Solid glyphs for both colors; the foreground color distinguishes the side.
 const std::vector<std::string> PIECE_GLYPHS = {
     " ",  // Empty
@@ -69,11 +73,11 @@ int minimax(const ChessBoard& b, int depth, int alpha, int beta, Side side) {
     Side cur = b.sideToMove();
     std::vector<Move> moves = b.legalMoves();
     if (moves.empty()) {
-        if (b.isCheck(cur)) return (cur == Side::White) ? -100000 : 100000;
+        if (b.isCheck(cur)) return (cur == Side::White) ? -MATE_SCORE : MATE_SCORE;
         return 0;
     }
     if (side == Side::White) {
-        int best = -100000;
+        int best = -MATE_SCORE;
         for (auto& m : moves) {
             ChessBoard c = b;
             c.makeMove(m);
@@ -83,7 +87,7 @@ int minimax(const ChessBoard& b, int depth, int alpha, int beta, Side side) {
         }
         return best;
     } else {
-        int best = 100000;
+        int best = MATE_SCORE;
         for (auto& m : moves) {
             ChessBoard c = b;
             c.makeMove(m);
@@ -99,11 +103,11 @@ Move pickAIMove(const ChessBoard& b, Side side) {
     auto moves = b.legalMoves();
     if (moves.empty()) return Move{};
     Move best = moves[0];
-    int bestScore = (side == Side::White) ? -100000 : 100000;
+    int bestScore = (side == Side::White) ? -MATE_SCORE : MATE_SCORE;
     for (auto& m : moves) {
         ChessBoard c = b;
         c.makeMove(m);
-        int s = minimax(c, 1, -100000, 100000, side);
+        int s = minimax(c, 1, -MATE_SCORE, MATE_SCORE, side);
         if ((side == Side::White && s > bestScore) || (side == Side::Black && s < bestScore)) {
             bestScore = s;
             best = m;
