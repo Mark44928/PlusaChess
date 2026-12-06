@@ -101,7 +101,8 @@ int minimax(const ChessBoard& b, int depth, int alpha, int beta, Side side) {
 
 Move pickAIMove(const ChessBoard& b, Side side) {
     auto moves = b.legalMoves();
-    if (moves.empty()) return Move{};
+    // from.row >= 0 is the caller's validity check; Move{} defaults to (0,0).
+    if (moves.empty()) return Move{{-1, -1}, {-1, -1}};
     Move best = moves[0];
     int bestScore = (side == Side::White) ? -MATE_SCORE : MATE_SCORE;
     for (auto& m : moves) {
@@ -293,7 +294,9 @@ int main() {
     });
 
     auto component = CatchEvent(renderer, [&](Event event) {
-        if (event == Event::Character('q')) {
+        // During a pending promotion only q/r/b/n and Escape may act, or the
+        // choice keys would quit/reset the game instead of promoting.
+        if (event == Event::Character('q') && !awaitingPromotion) {
             screen.ExitLoopClosure()();
             return true;
         }
@@ -333,7 +336,7 @@ int main() {
             }
             return false;
         }
-        if (event == Event::Character('r')) {
+        if (event == Event::Character('r') && !awaitingPromotion) {
             board.reset();
             selected = {-1, -1};
             legalTargets.clear();
@@ -345,7 +348,7 @@ int main() {
             return true;
         }
         // Resign: current side concedes, board resets, back to the mode menu.
-        if (event == Event::Character('s')) {
+        if (event == Event::Character('s') && !awaitingPromotion) {
             board.reset();
             selected = {-1, -1};
             legalTargets.clear();

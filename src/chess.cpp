@@ -42,7 +42,7 @@ bool ChessBoard::isSquareAttacked(Square sq, Side byColor) const {
     // Pawn attacks
     int pawnDir = (byColor == Side::White) ? 1 : -1;  // white pawns attack "up" (decreasing row)
     for (int dc : {-1, 1}) {
-        int r = sq.row - pawnDir;
+        int r = sq.row + pawnDir;
         int c = sq.col + dc;
         if (isInside({r, c}) && pieceAt(r, c) == PieceType::Pawn && colorAt(r, c) == byColor)
             return true;
@@ -382,7 +382,13 @@ std::string ChessBoard::positionKey() const {
     os << ' ';
     os << (wK_ ? 'K' : '-') << (wQ_ ? 'Q' : '-') << (bK_ ? 'k' : '-') << (bQ_ ? 'q' : '-');
     os << ' ';
+    // FIDE 9.2.3.1: only an en passant capture that is actually legal now
+    // makes two otherwise equal positions different.
+    bool epLive = false;
     if (hasEnPassant_)
+        for (const auto& m : legalMoves())
+            if (m.enPassant) { epLive = true; break; }
+    if (epLive)
         os << char('a' + enPassantTarget_.col) << (8 - enPassantTarget_.row);
     else
         os << '-';
