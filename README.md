@@ -8,6 +8,12 @@ A cool-looking terminal chess game built with C++17 and [FTXUI](https://github.c
 
 ![Board](docs/screenshot.txt)
 
+<!-- screenshots -->
+
+## Screenshots
+
+![PlusaChess docs (live site)](docs/screenshot.png)
+
 ## Features
 
 - **Pass & Play** — two humans alternate on the same terminal
