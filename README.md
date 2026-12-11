@@ -84,6 +84,14 @@ The board highlights:
 The AI uses minimax with alpha-beta pruning at depth 2 with a simple
 material + central-control evaluation. It plays Black in vs-AI mode.
 
+## More from Mark44928
+
+Built by [Mark44928](https://github.com/Mark44928) — dependency-free Termux + Linux tools, games, calculators, themes and offline-first web PWAs.
+
+- [GitHub profile](https://github.com/Mark44928)
+- [Project hub](https://mark44928.github.io/Mark44928/)
+- [TuxMorph](https://github.com/Mark44928/TuxMorph) · [SnakTUI](https://github.com/Mark44928/SnakTUI) · [Pythonator](https://github.com/Mark44928/Pythonator)
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
