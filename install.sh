@@ -98,7 +98,8 @@ fi
 
 install -m 0755 "$REPO_DIR/$BIN_NAME" "$DEST"
 HASH="$(sha256sum "$DEST" | awk '{print $1}')"
-grep -v -P "\t$BIN_NAME\$" "$MANIFEST" 2>/dev/null > "$MANIFEST.tmp" || true
+# Replace any prior plusachess entry (awk: Termux grep lacks -P).
+awk -F'\t' -v b="$BIN_NAME" '$2!=b' "$MANIFEST" > "$MANIFEST.tmp" 2>/dev/null || true
 printf '%s\t%s\t%s\n' "$DEST" "$BIN_NAME" "$HASH" >> "$MANIFEST.tmp"
 mv "$MANIFEST.tmp" "$MANIFEST"
 echo "installed $DEST"

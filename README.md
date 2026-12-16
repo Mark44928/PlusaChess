@@ -16,11 +16,18 @@ A cool-looking terminal chess game built with C++17 and [FTXUI](https://github.c
 
 - **Pass & Play** — two humans alternate on the same terminal
 - **vs AI** — play against a minimax AI with alpha-beta pruning
-- Unicode chess pieces with colored board
-- Legal move highlighting, check/checkmate/stalemate detection
+- Unicode chess pieces with colored board, file/rank coordinates
+- Two ways to move: cursor-driven (arrows + Enter) or typed algebraic (`e2e4`)
+- Legal-move highlighting for the selected piece (dots for quiet moves,
+  magenta for captures), last-move and king-in-check highlighting
+- Move list panel in standard algebraic notation (SAN), updated live
+- **Undo / redo** with full game history
+- **FEN import/export** (`l` loads a position, `F` shows the full six-field FEN)
+- **PGN export** (`p` shows a standards-formatted PGN with headers and result)
+- Check, checkmate, stalemate detection; game-over screen with rematch
 - Castling, en passant, and pawn promotion with piece choice (underpromotion)
 - Draws: insufficient material, threefold repetition, fifty-move rule (declared automatically)
-- Move entry in standard algebraic notation (`e2e4`, `g1f3`, etc.)
+- In-app help overlay (`?` or `F1`)
 
 ## Build
 
@@ -57,16 +64,27 @@ On launch, pick a mode:
 
 | Key | Action |
 |-----|--------|
+| `←` `→` `↑` `↓` | Move the cursor (underlined square) |
+| `Enter` | Select a piece / move to a marked square, or submit a typed move |
 | `a`–`h`, `1`–`8` | Type a move (e.g. `e2e4`) |
-| `Enter` | Submit the typed move |
 | `Backspace` | Delete last character |
-| `Esc` | Clear input |
+| `Esc` | Clear input / cancel selection |
+| `u` / `U` | Undo / redo |
+| `l` | Load a FEN position |
+| `p` / `F` | Show PGN / FEN (copy via terminal selection) |
+| `?` or `F1` | Help overlay |
 | `r` | Restart game |
+| `s` | Resign (back to mode menu) |
 | `q` | Quit |
 
 ## How to play
 
-Type the origin and destination squares in algebraic notation and press Enter:
+**Cursor mode:** arrow keys move the cursor (underlined). Press `Enter` on one
+of your pieces to select it — legal destinations light up (`•` for quiet moves,
+magenta for captures) — then move the cursor to a destination and press `Enter`.
+
+**Typed mode:** type the origin and destination squares in algebraic notation
+and press Enter:
 
 ```
 e2e4    — pawn from e2 to e4
@@ -76,13 +94,26 @@ e1g1    — castle king-side (O-O)
 
 The board highlights:
 - **Yellow** — currently selected square
+- **Cyan `•`** — legal destination for the selected piece
+- **Magenta** — capture available for the selected piece
 - **Green** — last move origin/destination
-- **Blue** — legal destinations for the selected piece
+- **Red king** — king is in check
+- **Underline** — cursor position
+
+### FEN and PGN
+
+- `F` shows the full six-field FEN of the current position (board, side to
+  move, castling, en passant, halfmove clock, fullmove number).
+- `l` loads a position from a typed or pasted FEN (4–6 fields; invalid input
+  is rejected without touching the game).
+- `p` shows the game as PGN with `[Event]`/`[White]`/`[Black]`/`[Result]`
+  headers and SAN movetext. Copy it with your terminal's selection/copy.
 
 ## AI
 
 The AI uses minimax with alpha-beta pruning at depth 2 with a simple
 material + central-control evaluation. It plays Black in vs-AI mode.
+Undo steps back past the AI reply so you can retry a move.
 
 ## More from Mark44928
 

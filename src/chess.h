@@ -27,6 +27,10 @@ inline bool operator==(const Square& a, const Square& b) {
     return a.row == b.row && a.col == b.col;
 }
 
+inline bool operator!=(const Square& a, const Square& b) {
+    return !(a == b);
+}
+
 struct Move {
     Square from;
     Square to;
@@ -76,6 +80,37 @@ public:
     // FEN-like simple serialization for the smoke test.
     std::string fen() const;
 
+    // Full six-field FEN: placement, side, castling, en passant,
+    // halfmove clock, fullmove number.
+    std::string fullFen() const;
+
+    // Parse a full or partial FEN (4 to 6 space-separated fields) and load
+    // it. Returns false (leaving the board untouched) on any malformed
+    // input, a missing king, or an impossible position count.
+    bool setFen(const std::string& fen);
+
+    // Standard Algebraic Notation for a legal move in the current position
+    // (e.g. "Nf3", "exd5", "O-O", "e8=Q", "Qh4#"). The move must belong to
+    // the side to move; disambiguation and check/mate suffixes are derived
+    // from the position.
+    std::string moveToSan(const Move& m) const;
+
+    // Locate the king of the given color ({-1, -1} if absent).
+    Square findKing(Side c) const;
+
+    // Fullmove number (increments after every Black move).
+    int fullmoveNumber() const { return fullmoveNumber_; }
+
+    // Parse a coordinate move ("e2e4", or "e2-e4") and match it against the
+    // board's legal moves. Returns false for malformed input (bad squares,
+    // wrong length, trailing characters) or for illegal moves.
+    bool parseMove(const std::string& str, Move& out) const;
+
+    // Pick the AI's move: minimax + alpha-beta, depth 2, material + central
+    // evaluation. sideToMove() must equal side; returns {{-1, -1}, {-1, -1}}
+    // when the side has no legal moves.
+    Move pickAiMove(Side side) const;
+
     // Last move (for highlighting).
     Move lastMove() const { return last_; }
     bool hasLastMove() const { return hasLast_; }
@@ -86,6 +121,7 @@ private:
     Move last_;
     bool hasLast_ = false;
     int halfmoveClock_ = 0;
+    int fullmoveNumber_ = 1;
 
     // Castling rights.
     bool wK_ = true, wQ_ = true, bK_ = true, bQ_ = true;
@@ -100,5 +136,16 @@ private:
     Side colorAt(int r, int c) const;
     const char* pieceChar(Piece p) const;
 };
+
+// Build a complete PGN document (seven-tag roster + wrapped movetext +
+// result). firstSide/firstFullmove describe the position the game started
+// from, so games that begin with Black to move are numbered correctly
+// (e.g. "20... d5 21. c4").
+std::string buildPgn(const std::vector<std::string>& sans,
+                     const std::string& resultTag,
+                     Side firstSide,
+                     int firstFullmove,
+                     const std::string& whiteName,
+                     const std::string& blackName);
 
 }  // namespace plusachess

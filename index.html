@@ -82,15 +82,19 @@ make &amp;&amp; ./plusachess</pre>
 <h2>Features</h2>
 <ul>
   <li>Pass &amp; Play and vs-AI (minimax + alpha-beta)</li>
+  <li>Cursor-driven moves (arrows + <code>Enter</code>) with legal-move highlighting, or typed algebraic moves</li>
+  <li>Live move list in SAN, undo / redo</li>
+  <li>FEN import/export, PGN export, in-app help overlay</li>
   <li>Castling, en passant, promotion with piece choice (underpromotion)</li>
-  <li>Check, checkmate, stalemate</li>
+  <li>Check, checkmate, stalemate — game-over screen with rematch</li>
   <li>FIDE draws: insufficient material, threefold repetition, fifty-move rule</li>
-  <li>Unicode pieces on a solid colored board, legal-move highlighting</li>
+  <li>Unicode pieces on a solid colored board, last-move and check highlighting</li>
 </ul>
 
 <h2>Controls</h2>
 <ul>
-  <li>Type a move in algebraic notation (<code>e2e4</code>, <code>g1f3</code>) then <code>Enter</code></li>
+  <li><code>Arrows</code> move the cursor · <code>Enter</code> select/move · or type <code>e2e4</code> + <code>Enter</code></li>
+  <li><code>u</code>/<code>U</code> undo/redo · <code>l</code> load FEN · <code>p</code>/<code>F</code> show PGN/FEN · <code>?</code> help</li>
   <li><code>Backspace</code> edit · <code>Esc</code> clear · <code>s</code> resign · <code>r</code> restart · <code>q</code> quit</li>
 </ul>
 
