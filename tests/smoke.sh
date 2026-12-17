@@ -63,6 +63,8 @@ out=$("$BIN" < /dev/null 2>&1 || true)
 assert_contains "non-TTY guard" "needs a terminal" "$out"
 
 # Test 4: chess module unit tests (board setup, moves, SAN, FEN, draws).
+# Asserts wrap expressions in extra parens: brace commas (Square{7, 4}) would
+# otherwise split g++'s assert macro arguments (the clang toolchain tolerated it).
 cat > "$TMPDIR/chess_test.cpp" << 'EOF'
 #include <cassert>
 #include <iostream>
@@ -108,8 +110,8 @@ int main() {
     assert(b.positionKey().find(" b") != std::string::npos);
 
     // --- findKing / fullmove clock --------------------------------------
-    assert(b.findKing(Side::White) == Square{7, 4});
-    assert(b.findKing(Side::Black) == Square{0, 4});
+    assert((b.findKing(Side::White) == Square{7, 4}));
+    assert((b.findKing(Side::Black) == Square{0, 4}));
     assert(b.fullmoveNumber() == 1);          // white just moved
     play(b, "e7e5");
     assert(b.fullmoveNumber() == 2);          // black moved -> increments
@@ -256,8 +258,8 @@ int main() {
     ChessBoard pm;
     Move pmv;
     assert(pm.parseMove("e2e4", pmv));
-    assert(pmv.from == Square{6, 4} && pmv.to == Square{4, 4});
-    assert(pm.parseMove("e2-e4", pmv) && pmv.to == Square{4, 4});
+    assert((pmv.from == Square{6, 4} && pmv.to == Square{4, 4}));
+    assert((pm.parseMove("e2-e4", pmv) && pmv.to == Square{4, 4}));
     assert(!pm.parseMove("e2e", pmv));
     assert(!pm.parseMove("e2e4x", pmv));   // trailing junk
     assert(!pm.parseMove("i2i4", pmv));    // file out of range
@@ -276,14 +278,14 @@ int main() {
         assert(ai.setFen("4k3/8/8/1b6/P7/8/8/R5K1 b - - 0 1"));
         Move am = ai.pickAiMove(Side::Black);
         assert(am.from.row >= 0);
-        assert(am.to != Square{4, 0});  // not Bxa4
+        assert((am.to != Square{4, 0}));  // not Bxa4
     }
     // Mate in one: mirror of fool's mate, Black to move plays Qh4#.
     {
         ChessBoard am2;
         assert(am2.setFen("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 1"));
         Move qh4 = am2.pickAiMove(Side::Black);
-        assert(qh4.to == Square{4, 7});  // h4
+        assert((qh4.to == Square{4, 7}));  // h4
         assert(am2.moveToSan(qh4) == "Qh4#");
     }
     // Stalemate: no legal moves -> sentinel move.
@@ -297,8 +299,8 @@ int main() {
     // moveToSan must not index the board with sentinel/out-of-range moves.
     {
         ChessBoard gm;
-        assert(gm.moveToSan(Move{{-1, -1}, {-1, -1}}).empty());
-        assert(gm.moveToSan(Move{{6, 4}, {9, 9}}).empty());
+        assert((gm.moveToSan(Move{{-1, -1}, {-1, -1}}).empty()));
+        assert((gm.moveToSan(Move{{6, 4}, {9, 9}}).empty()));
     }
 
     // --- PGN building -------------------------------------------------------
