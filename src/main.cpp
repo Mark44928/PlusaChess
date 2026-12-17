@@ -5,11 +5,16 @@
 #include <algorithm>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "chess.h"
+#include "llm.h"
+#include "uci.h"
 
 using namespace ftxui;
 using namespace plusachess;
@@ -33,6 +38,10 @@ std::string glyph(Piece p) {
 }
 
 Side squareColor(int r, int c) { return ((r + c) % 2 == 0) ? Side::White : Side::Black; }
+
+// Per-move search budget for the Stockfish bridge: caps the UI stall and
+// battery drain on phones. Raise for a stronger (slower) engine.
+constexpr int kSfMoveTimeMs = 600;
 
 std::string sideName(Side s) { return s == Side::White ? "White" : "Black"; }
 
@@ -94,6 +103,26 @@ const char* const kHelpText =
     "  Cyan dot     legal destination    Magenta  capture available\n"
     "  Green        last move            Red king   king in check\n";
 
+const char* const kMenuMsg =
+    "Select mode: [1] Pass & Play  [2] vs Stockfish  [3] Play with online AI  [q] Quit";
+
+// The online-AI contract, sent as the system message every move. Precise on
+// purpose: vague prompts made weak free models wander (prose, invented
+// moves). Structured reply = make_move tool call, then JSON content,
+// then raw text — all three are re-validated against legalMoves() before
+// anything commits.
+const char* const kLlmSys =
+    "You are PlusaChess. You play Black; the human plays White.\n"
+    "Each turn the user message provides two lines:\n"
+    "  FEN: <the current position, standard six-field notation>\n"
+    "  Your legal moves: <every legal move for Black, comma-separated, UCI notation>\n"
+    "Your one job: choose Black's next move.\n"
+    "Reply by calling the make_move tool exactly once, passing a move copied exactly\n"
+    "from the legal list (UCI: e2e4 for a quiet move, e7e8q for a promotion).\n"
+    "Fallback if tool calling is unavailable: reply with only {\"move\": \"<uci>\"}.\n"
+    "Never play a move outside the legal list. No analysis, no prose, no comments.\n"
+    "One move per turn; then the game sends you the new position.";
+
 }  // namespace
 
 // Full game state captured for undo/redo snapshots.
@@ -119,6 +148,10 @@ int main(int argc, char** argv) {
                 << "\n"
                 << "Runs as a fullscreen terminal UI (needs a TTY).\n"
                 << "\n"
+                << "Modes: [1] pass & play  [2] vs Stockfish (engine via "
+                << "'make engine' or any stockfish on PATH)  "
+                << "[3] play with online AI (Kilo gateway free models, needs curl)\n"
+                << "\n"
                 << "In game:\n"
                 << "  Arrows + Enter    cursor-driven moves (legal destinations highlighted)\n"
                 << "  a-h, 1-8 + Enter  type moves like e2e4\n"
@@ -141,12 +174,27 @@ int main(int argc, char** argv) {
     ChessBoard board;
     auto screen = ScreenInteractive::Fullscreen();
 
-    enum class Mode { PassAndPlay, VsAI };
-    enum class Overlay { None, Help, Pgn, Fen, LoadFen };
+    enum class Mode { PassAndPlay, VsAI, VsOnline };
+    enum class Overlay { None, Help, Pgn, Fen, LoadFen, ModelPick };
     Mode mode = Mode::PassAndPlay;
     Overlay overlay = Overlay::None;
     std::string fenBuf;  // FEN being typed/pasted in the Load-FEN overlay
-    std::string statusMsg = "Select mode: [1] Pass & Play  [2] vs AI  [q] Quit";
+    // Stockfish bridge state (see src/uci.h): the engine IS the vs-AI
+    // opponent. Found via $PLUSACHESS_STOCKFISH, PATH, or the bundled
+    // engines/<platform>/ copy ('make engine'). A missing engine bounces
+    // mode [2] back to the menu; Pass & Play never needs it.
+    const std::string stockfishExe = findStockfish();
+    Stockfish engine;  // RAII: stopped when main returns
+    // Online AI state (see src/llm.h): Kilo gateway keyless free models via
+    // curl. curlExe is resolved once; mode [3] refetches the catalog each
+    // time it is chosen (free-model availability churns).
+    const std::string curlExe = llm::findCurl();
+    std::vector<llm::Model> freeModels;
+    int modelSel = 0;
+    int modelScroll = 0;
+    bool modelsCached = false;  // picker shows a cached list when offline
+    std::string pickedModel;
+    std::string statusMsg = kMenuMsg;
     std::string inputBuf;
     bool showMenu = true;
     Square cursor{6, 4};  // starts on e2
@@ -162,6 +210,63 @@ int main(int argc, char** argv) {
     size_t histPos = 0;                     // index of the snapshot on display
     bool awaitingPromotion = false;         // human pawn reached last rank
     Move pendingPromotion;                  // the move awaiting a piece choice
+
+    // --- Async AI worker ---------------------------------------------------
+    // Slow calls (an LLM completion, a catalog fetch) run on a detached
+    // worker so the TUI keeps rendering a "thinking" status instead of
+    // looking hung. Protocol: the worker captures value copies plus the
+    // shared heap state (never the board, never main's stack), writes its
+    // result under the mutex, and posts a Custom wake-up event only while
+    // loopOpen. main closes loopOpen right after screen.Loop returns and
+    // before the screen can die, so a late worker never touches a destroyed
+    // screen. Results are always applied on the main thread.
+    struct AIState {
+        std::mutex mtx;
+        bool loopOpen = true;
+        bool done = false;
+        int phase = 0;  // 1 = LLM reply, 2 = model fetch
+        std::string text;
+        std::string err;
+        std::vector<llm::Model> models;
+    };
+    auto ai = std::make_shared<AIState>();
+    bool aiBusy = false;   // a worker is in flight; gates racing keys
+    int llmAttempt = 0;    // corrective-retry counter (max two attempts)
+    std::string copyHint;  // result line shown inside the PGN/FEN overlays
+
+    auto launchLLM = [&](const std::string& sys, const std::string& usr) {
+        aiBusy = true;
+        statusMsg = pickedModel + " is thinking...";
+        moveError = false;
+        std::thread([ai, screenPtr = &screen, curlExe, pickedModel, sys, usr] {
+            std::string content, err;
+            const bool ok =
+                llm::chatCompletion(curlExe, pickedModel, sys, usr, content, err);
+            std::lock_guard<std::mutex> lk(ai->mtx);
+            ai->done = true;
+            ai->phase = 1;
+            ai->text = ok ? content : std::string();
+            ai->err = ok ? std::string() : err;
+            if (ai->loopOpen) screenPtr->PostEvent(Event::Custom);
+        }).detach();
+    };
+
+    auto launchFetch = [&]() {
+        aiBusy = true;
+        statusMsg = "Fetching free models from the Kilo gateway...";
+        moveError = false;
+        std::thread([ai, screenPtr = &screen, curlExe] {
+            std::vector<llm::Model> models;
+            std::string err;
+            const bool ok = llm::fetchFreeModels(models, err);
+            std::lock_guard<std::mutex> lk(ai->mtx);
+            ai->done = true;
+            ai->phase = 2;
+            ai->models = ok ? std::move(models) : std::vector<llm::Model>{};
+            ai->err = ok ? std::string() : err;
+            if (ai->loopOpen) screenPtr->PostEvent(Event::Custom);
+        }).detach();
+    };
 
     // Record the current position and return how many times it has occurred.
     auto recordPosition = [&]() {
@@ -219,6 +324,20 @@ int main(int argc, char** argv) {
         showMenu = false;
         statusMsg = (mode == Mode::VsAI) ? "White to move. You are White."
                                          : "White to move.";
+        // vs Stockfish: the engine must be up before the game starts; a
+        // missing or broken engine bounces back to the menu with a hint.
+        // Rematches reuse the running process (ucinewgame resets its state).
+        if (mode == Mode::VsAI) {
+            if (stockfishExe.empty() ||
+                (!engine.running() && !engine.start(stockfishExe))) {
+                showMenu = true;
+                statusMsg = stockfishExe.empty()
+                    ? "Stockfish not found - run 'make engine' (or pkg install stockfish)."
+                    : "Stockfish failed to start - check the engine binary.";
+                return;
+            }
+            engine.newGame();
+        }
     };
 
     // After a move, detect automatic draws (dead position, 50-move, repetition).
@@ -286,12 +405,37 @@ int main(int argc, char** argv) {
     };
 
     auto maybeAI = [&]() {
-        if (mode != Mode::VsAI || gameOver) return;
-        if (board.sideToMove() == Side::Black) {
-            Move m = board.pickAiMove(Side::Black);
-            // from.row >= 0 is the validity check; no-moves returns (-1,-1).
-            if (m.from.row >= 0) commitMove(m);
+        if (gameOver) return;
+        if (mode == Mode::VsAI) {
+            if (board.sideToMove() != Side::Black) return;
+            std::string uci;
+            Move m{{-1, -1}, {-1, -1}};
+            // Engine output is untrusted: matchUciMove re-validates the bestmove
+            // against the legal moves before anything commits.
+            if (engine.think(board.fullFen(), kSfMoveTimeMs, uci) &&
+                matchUciMove(uci, board.legalMoves(), m) && m.from.row >= 0) {
+                commitMove(m);
+                return;
+            }
+            // Engine missing, dead, or wedged: the game pauses here rather than
+            // inventing a move. r / u / s / q still respond.
+            statusMsg = "Stockfish unavailable - [r] restart, [u] undo, [q] quit.";
+            moveError = true;
+            return;
         }
+        if (mode != Mode::VsOnline || board.sideToMove() != Side::Black) return;
+        if (aiBusy) return;  // a reply is already in flight
+        // Online AI: one keyless chat completion per move, on the worker
+        // thread so the TUI keeps rendering a "thinking" status instead of
+        // looking hung. The reply is prose we do not trust — the Custom
+        // handler re-validates it before committing, with one corrective
+        // retry.
+        llmAttempt = 0;
+        launchLLM(
+            kLlmSys,
+            "FEN: " + board.fullFen() +
+                "\nYour legal moves: " + llm::legalListUci(board.legalMoves()) +
+                "\nCall make_move with exactly one move from that list.");
     };
 
     auto undo = [&]() {
@@ -369,7 +513,9 @@ int main(int argc, char** argv) {
         int firstNum = history.empty() ? 1 : history[0].board.fullmoveNumber();
         return buildPgn(sans, resultTag, firstSide, firstNum,
                         (mode == Mode::VsAI) ? "Human" : "White",
-                        (mode == Mode::VsAI) ? "PlusaChess AI" : "Black");
+                        (mode == Mode::VsAI) ? "Stockfish"
+                        : (mode == Mode::VsOnline) ? pickedModel
+                                                   : "Black");
     };
 
     // Render one overlay full-screen (they replace the board while open).
@@ -393,24 +539,52 @@ int main(int argc, char** argv) {
                 text("Press any key to close.") | dim,
             });
         } else if (overlay == Overlay::Pgn) {
+            const std::string hint = copyHint.empty()
+                ? std::string("c: copy, any other key: close")
+                : copyHint;
             body = vbox({
-                text("PGN - select/copy this text with your terminal") | bold |
+                text("PGN - c copies it; no border, so selection stays clean") | bold |
                     color(Color::YellowLight),
                 separator(),
                 textBlock(buildPgnDoc()),
                 separator(),
-                text("Press any key to close.") | dim,
+                text(hint) | dim,
             });
         } else if (overlay == Overlay::Fen) {
+            const std::string hint = copyHint.empty()
+                ? std::string("c: copy, any other key: close")
+                : copyHint;
             Elements lines;
-            lines.push_back(text("FEN - select/copy this text with your terminal") | bold |
+            lines.push_back(text("FEN - c copies it; no border, so selection stays clean") | bold |
                             color(Color::YellowLight));
             lines.push_back(separator());
             // Wrapped so the full six-field FEN fits an 80-column terminal.
             Elements fenLines = textLines(wrapText(board.fullFen()));
             lines.insert(lines.end(), fenLines.begin(), fenLines.end());
             lines.push_back(separator());
-            lines.push_back(text("Press any key to close.") | dim);
+            lines.push_back(text(hint) | dim);
+            body = vbox(std::move(lines));
+        } else if (overlay == Overlay::ModelPick) {
+            Elements lines;
+            lines.push_back(text("Play with online AI - pick a free model") | bold |
+                            color(Color::YellowLight));
+            lines.push_back(text("Kilo gateway, keyless - anonymous cap 200 requests/h per IP") | dim);
+            lines.push_back(separator());
+            constexpr int kVisible = 14;
+            const int count = static_cast<int>(freeModels.size());
+            if (modelSel < modelScroll) modelScroll = modelSel;
+            if (modelSel >= modelScroll + kVisible) modelScroll = modelSel - kVisible + 1;
+            for (int i = modelScroll; i < count && i < modelScroll + kVisible; ++i) {
+                const std::string line = (i == modelSel ? "> " : "  ") + freeModels[i].id;
+                lines.push_back(i == modelSel
+                    ? text(line) | bold | color(Color::CyanLight)
+                    : text(line) | dim);
+            }
+            lines.push_back(separator());
+            lines.push_back(text(std::to_string(count) + " free models" +
+                                 (modelsCached ? " (cached list - offline)" : "") +
+                                 " - Up/Down or j/k: move, "
+                                 "Enter: play, Esc: back") | dim);
             body = vbox(std::move(lines));
         } else {  // LoadFen
             Elements lines;
@@ -428,6 +602,9 @@ int main(int argc, char** argv) {
                             dim);
             body = vbox(std::move(lines));
         }
+        // PGN/FEN stay unbordered on purpose: terminal selection then copies
+        // clean text instead of every line's box-drawing frame.
+        if (overlay == Overlay::Pgn || overlay == Overlay::Fen) return body;
         return body | border | center;
     };
 
@@ -498,7 +675,9 @@ int main(int argc, char** argv) {
             bottomLabels.push_back(text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, CELL_W));
         rows.push_back(hbox(std::move(bottomLabels)));
 
-        std::string modeStr = (mode == Mode::PassAndPlay) ? "Pass & Play" : "vs AI";
+        std::string modeStr = (mode == Mode::PassAndPlay)
+            ? "Pass & Play"
+            : (mode == Mode::VsAI) ? "vs Stockfish" : "vs Online AI";
 
         Element boardEl = vbox(std::move(rows)) | border | center;
 
@@ -589,6 +768,90 @@ int main(int argc, char** argv) {
     });
 
     auto component = CatchEvent(renderer, [&](Event event) {
+        // --- Async AI results land here; the main thread applies them ------
+        if (event == Event::Custom) {
+            bool done = false;
+            int phase = 0;
+            std::string text, err;
+            std::vector<llm::Model> models;
+            {
+                std::lock_guard<std::mutex> lk(ai->mtx);
+                if (ai->done) {
+                    done = true;
+                    phase = ai->phase;
+                    text = ai->text;
+                    err = ai->err;
+                    models = ai->models;
+                    ai->done = false;
+                    ai->text.clear();
+                    ai->err.clear();
+                    ai->models.clear();
+                }
+            }
+            if (!done) return true;
+            aiBusy = false;
+            if (phase == 2) {
+                // Catalog fetch: cache the good list, or fall back to it.
+                if (!err.empty()) {
+                    models = llm::loadCachedModels();
+                    modelsCached = !models.empty();
+                    if (models.empty()) {
+                        statusMsg = "Model list failed: " + err;
+                        moveError = true;
+                        return true;
+                    }
+                } else {
+                    modelsCached = false;
+                    llm::saveCachedModels(models);  // best-effort
+                }
+                if (models.empty()) {
+                    statusMsg = "Gateway listed no free models right now.";
+                    moveError = true;
+                    return true;
+                }
+                freeModels = std::move(models);
+                modelSel = 0;
+                modelScroll = 0;
+                overlay = Overlay::ModelPick;
+                return true;
+            }
+            // phase == 1: an LLM reply candidate (tool call, JSON, or raw
+            // text). Untrusted — validate, one corrective retry, then pause.
+            if (!err.empty()) {
+                statusMsg = "Online AI error: " + err + " - [r] restart, [u] undo.";
+                moveError = true;
+                return true;
+            }
+            Move m{{-1, -1}, {-1, -1}};
+            if (llm::extractUciMove(text, board.legalMoves(), m)) {
+                llmAttempt = 0;
+                commitMove(m);
+                return true;
+            }
+            if (++llmAttempt < 2) {
+                launchLLM(
+                    kLlmSys,
+                    "FEN: " + board.fullFen() +
+                        "\nYour previous reply was not a legal move. Call make_move again"
+                        " with exactly one move from: " +
+                        llm::legalListUci(board.legalMoves()));
+                return true;
+            }
+            llmAttempt = 0;
+            statusMsg = "Online AI never produced a legal move - [r] restart, [u] undo.";
+            moveError = true;
+            return true;
+        }
+        // While a worker is in flight, swallow the keys that would race its
+        // pending result (board/mode/history changes). Viewing, typed moves
+        // (turn-gated anyway) and q stay live.
+        if (aiBusy &&
+            (event == Event::Character('r') || event == Event::Character('u') ||
+             event == Event::Character('U') || event == Event::Character('l') ||
+             event == Event::Character('s') || event == Event::Character('1') ||
+             event == Event::Character('2') || event == Event::Character('3'))) {
+            return true;
+        }
         // --- Overlay open: it owns all input ------------------------------
         if (overlay != Overlay::None) {
             if (overlay == Overlay::LoadFen) {
@@ -652,6 +915,46 @@ int main(int argc, char** argv) {
                 }
                 return true;  // swallow other keys while loading
             }
+            if (overlay == Overlay::ModelPick) {
+                const int count = static_cast<int>(freeModels.size());
+                if (event == Event::ArrowUp || event == Event::Character('k')) {
+                    if (modelSel > 0) --modelSel;
+                    return true;
+                }
+                if (event == Event::ArrowDown || event == Event::Character('j')) {
+                    if (modelSel + 1 < count) ++modelSel;
+                    return true;
+                }
+                if (event == Event::PageUp) {
+                    modelSel = modelSel - 14 > 0 ? modelSel - 14 : 0;
+                    return true;
+                }
+                if (event == Event::PageDown) {
+                    modelSel = modelSel + 14 < count - 1 ? modelSel + 14 : count - 1;
+                    return true;
+                }
+                if (event == Event::Return && count > 0) {
+                    pickedModel = freeModels[modelSel].id;
+                    mode = Mode::VsOnline;
+                    overlay = Overlay::None;
+                    startNewGame();
+                    return true;
+                }
+                if (event == Event::Escape) {
+                    overlay = Overlay::None;
+                    showMenu = true;
+                    statusMsg = kMenuMsg;
+                    return true;
+                }
+                return true;  // swallow the rest while picking
+            }
+            if ((overlay == Overlay::Pgn || overlay == Overlay::Fen) &&
+                event == Event::Character('c')) {
+                copyHint = llm::exportText(
+                    overlay == Overlay::Pgn ? "last.pgn" : "last.fen",
+                    overlay == Overlay::Pgn ? buildPgnDoc() : board.fullFen());
+                return true;  // stay open; the hint line shows the result
+            }
             // Help / PGN / FEN: any key closes the overlay.
             overlay = Overlay::None;
             return true;
@@ -673,6 +976,16 @@ int main(int argc, char** argv) {
             if (event == Event::Character('2')) {
                 mode = Mode::VsAI;
                 startNewGame();
+                return true;
+            }
+            if (event == Event::Character('3')) {
+                if (curlExe.empty()) {
+                    statusMsg = "curl not found - needed for the online AI.";
+                    moveError = true;
+                    return true;
+                }
+                if (aiBusy) return true;  // a fetch or move is already in flight
+                launchFetch();
                 return true;
             }
             return false;
@@ -707,8 +1020,8 @@ int main(int argc, char** argv) {
             overlay = Overlay::Help;
             return true;
         }
-        if (event == Event::Character('p')) { overlay = Overlay::Pgn; return true; }
-        if (event == Event::Character('F')) { overlay = Overlay::Fen; return true; }
+        if (event == Event::Character('p')) { copyHint.clear(); overlay = Overlay::Pgn; return true; }
+        if (event == Event::Character('F')) { copyHint.clear(); overlay = Overlay::Fen; return true; }
         if (event == Event::Character('l')) { fenBuf.clear(); overlay = Overlay::LoadFen; return true; }
         if (event == Event::Character('u')) { undo(); return true; }
         if (event == Event::Character('U')) { redo(); return true; }
@@ -718,7 +1031,7 @@ int main(int argc, char** argv) {
             if (event == Event::Character('r')) { startNewGame(); return true; }
             if (event == Event::Character('m')) {
                 showMenu = true;
-                statusMsg = "Select mode: [1] Pass & Play  [2] vs AI  [q] Quit";
+                statusMsg = kMenuMsg;
                 return true;
             }
             return false;
@@ -730,7 +1043,7 @@ int main(int argc, char** argv) {
         if (event == Event::Character('s')) {
             resetGameState();
             showMenu = true;
-            statusMsg = "Game resigned. Select mode: [1] Pass & Play  [2] vs AI  [q] Quit";
+            statusMsg = std::string("Game resigned. ") + kMenuMsg;
             return true;
         }
 
@@ -842,5 +1155,11 @@ int main(int argc, char** argv) {
     });
 
     screen.Loop(component);
+    // Close the worker-post gate before the screen can die: a late worker
+    // sees loopOpen == false and never touches a destroyed screen.
+    {
+        std::lock_guard<std::mutex> lk(ai->mtx);
+        ai->loopOpen = false;
+    }
     return 0;
 }

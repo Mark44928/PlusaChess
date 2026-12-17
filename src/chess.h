@@ -1,6 +1,6 @@
 #pragma once
-#include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -44,44 +44,54 @@ struct Piece {
     Side color = Side::White;
 };
 
+// Board + complete FIDE rules. The rules authority is the vendored
+// chess-library (third_party/chess.hpp, MIT; perft-verified), wrapped here so
+// the game keeps its small stable API. There is NO built-in AI: the opponent
+// is an external Stockfish over UCI (src/uci.h).
 class ChessBoard {
 public:
     ChessBoard();
+    ~ChessBoard();
+    ChessBoard(const ChessBoard& other);
+    ChessBoard& operator=(const ChessBoard& other);
+    ChessBoard(ChessBoard&&) noexcept;
+    ChessBoard& operator=(ChessBoard&&) noexcept;
+
     void reset();
 
-    Piece at(Square sq) const { return board_[sq.row][sq.col]; }
+    Piece at(Square sq) const;
     bool isInside(Square sq) const {
         return sq.row >= 0 && sq.row < 8 && sq.col >= 0 && sq.col < 8;
     }
 
-    Side sideToMove() const { return side_; }
-    void setSideToMove(Side c) { side_ = c; }
+    Side sideToMove() const;
 
-    // Direct square access (used by tests to set up positions).
-    void setPiece(int r, int c, Piece p) { board_[r][c] = p; }
-
-    // Generate all legal moves for the current position.
+    // Generate all legal moves for the side to move.
     std::vector<Move> legalMoves() const;
-    std::vector<Move> legalMovesForColor(Side c) const;
 
-    // Apply a move (assumes it is legal).
+    // Apply a move (assumes it is legal; an illegal move is a no-op).
     void makeMove(const Move& m);
 
+    // Check state. isCheck works for either color; mate/stalemate are
+    // evaluated for the side to move (the library's move generation is
+    // side-to-move bound, and every caller passes sideToMove()).
     bool isCheck(Side c) const;
     bool isCheckmate(Side c) const;
     bool isStalemate(Side c) const;
 
     // Draw rules (FIDE 5.2.2 / 9.2 / 9.3).
     bool insufficientMaterial() const;  // dead position: no mate possible
-    int halfmoveClock() const { return halfmoveClock_; }  // plies since pawn move/capture
-    // Position identity for repetition (board + side + castling + en passant).
+    int halfmoveClock() const;          // plies since pawn move/capture
+    // Position identity for repetition (board + side + castling + live ep).
     std::string positionKey() const;
 
-    // FEN-like simple serialization for the smoke test.
+    // FEN-like simple serialization (placement + side) for the smoke test.
     std::string fen() const;
 
     // Full six-field FEN: placement, side, castling, en passant,
-    // halfmove clock, fullmove number.
+    // halfmove clock, fullmove number. The ep field always names the target
+    // of the last double push (the library filters unreachable targets out
+    // of its own FEN; this game's export convention predates that).
     std::string fullFen() const;
 
     // Parse a full or partial FEN (4 to 6 space-separated fields) and load
@@ -92,49 +102,31 @@ public:
     // Standard Algebraic Notation for a legal move in the current position
     // (e.g. "Nf3", "exd5", "O-O", "e8=Q", "Qh4#"). The move must belong to
     // the side to move; disambiguation and check/mate suffixes are derived
-    // from the position.
+    // from the position. Returns "" for a move that matches nothing.
     std::string moveToSan(const Move& m) const;
 
     // Locate the king of the given color ({-1, -1} if absent).
     Square findKing(Side c) const;
 
     // Fullmove number (increments after every Black move).
-    int fullmoveNumber() const { return fullmoveNumber_; }
+    int fullmoveNumber() const;
 
     // Parse a coordinate move ("e2e4", or "e2-e4") and match it against the
     // board's legal moves. Returns false for malformed input (bad squares,
-    // wrong length, trailing characters) or for illegal moves.
+    // wrong length, trailing characters) or for illegal moves. A promotion
+    // input ("e7e8") matches the first generated promotion (a queen); the
+    // caller refines the piece through the promotion picker.
     bool parseMove(const std::string& str, Move& out) const;
-
-    // Pick the AI's move: minimax + alpha-beta, depth 2, material + central
-    // evaluation. sideToMove() must equal side; returns {{-1, -1}, {-1, -1}}
-    // when the side has no legal moves.
-    Move pickAiMove(Side side) const;
 
     // Last move (for highlighting).
     Move lastMove() const { return last_; }
     bool hasLastMove() const { return hasLast_; }
 
 private:
-    std::array<std::array<Piece, 8>, 8> board_{};
-    Side side_ = Side::White;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
     Move last_;
     bool hasLast_ = false;
-    int halfmoveClock_ = 0;
-    int fullmoveNumber_ = 1;
-
-    // Castling rights.
-    bool wK_ = true, wQ_ = true, bK_ = true, bQ_ = true;
-    Square enPassantTarget_ {-1, -1};
-    bool hasEnPassant_ = false;
-
-    bool isSquareAttacked(Square sq, Side byColor) const;
-    std::vector<Move> pseudoMoves(Side c) const;
-    void makeMoveUnchecked(const Move& m);
-    bool inCheckAfterMake(const Move& m, Side c) const;
-    PieceType pieceAt(int r, int c) const;
-    Side colorAt(int r, int c) const;
-    const char* pieceChar(Piece p) const;
 };
 
 // Build a complete PGN document (seven-tag roster + wrapped movetext +

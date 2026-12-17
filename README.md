@@ -4,7 +4,8 @@
 [![Pages](https://github.com/Mark44928/PlusaChess/actions/workflows/pages.yml/badge.svg)](https://github.com/Mark44928/PlusaChess/actions/workflows/pages.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A cool-looking terminal chess game built with C++17 and [FTXUI](https://github.com/ArthurSonzogni/FTXUI).
+A cool-looking terminal chess game built with C++17, FTXUI, and — as your
+opponent — Stockfish.
 
 ![Board](docs/screenshot.txt)
 
@@ -15,7 +16,16 @@ A cool-looking terminal chess game built with C++17 and [FTXUI](https://github.c
 ## Features
 
 - **Pass & Play** — two humans alternate on the same terminal
-- **vs AI** — play against a minimax AI with alpha-beta pruning
+- **vs Stockfish** — play the real engine over UCI, 600 ms a move. Rules come
+  from the vendored perft-verified [chess-library](https://github.com/Disservin/chess-library)
+  (MIT); the opponent is a real Stockfish binary, fetched with one command
+  (`make engine`) — any `stockfish` on your `PATH` or `$PLUSACHESS_STOCKFISH`
+  takes precedence. Pass & Play works without any engine.
+- **vs online AI** — mode `[3]` lets a free LLM play Black through the
+  keyless [Kilo gateway](https://kilo.ai/docs/gateway): pick any free model,
+  no signup, no API key. Needs `curl` (200 requests/h anonymous cap). Model
+  replies are untrusted prose — every move is re-validated against the
+  legal-move list before it touches the board.
 - Unicode chess pieces with colored board, file/rank coordinates
 - Two ways to move: cursor-driven (arrows + Enter) or typed algebraic (`e2e4`)
 - Legal-move highlighting for the selected piece (dots for quiet moves,
@@ -24,6 +34,9 @@ A cool-looking terminal chess game built with C++17 and [FTXUI](https://github.c
 - **Undo / redo** with full game history
 - **FEN import/export** (`l` loads a position, `F` shows the full six-field FEN)
 - **PGN export** (`p` shows a standards-formatted PGN with headers and result)
+- **Clean copying** — the PGN/FEN overlays carry no border, so terminal
+  selection copies plain text; `c` inside them copies directly (clipboard on
+  Termux with termux-api, otherwise a cache file)
 - Check, checkmate, stalemate detection; game-over screen with rematch
 - Castling, en passant, and pawn promotion with piece choice (underpromotion)
 - Draws: insufficient material, threefold repetition, fifty-move rule (declared automatically)
@@ -33,12 +46,16 @@ A cool-looking terminal chess game built with C++17 and [FTXUI](https://github.c
 
 ```sh
 make        # build the binary
+make engine # fetch Stockfish (optional; the vs-mode opponent)
 make run    # build and run
 make check  # run smoke tests + syntax check
 ```
 
-Requires a C++17 compiler (clang ≥ 5, GCC ≥ 7) and pthread. FTXUI is vendored
-in `third_party/` as an amalgamated header + source — no external dependencies.
+Requires a C++17 compiler (clang ≥ 5, GCC ≥ 7) and pthread. FTXUI and the
+chess rules library are vendored in `third_party/` as an amalgamated source +
+a single header — no external dependencies. `make engine` and the online-AI
+mode (via `curl`) are the only network steps; everything else builds and
+plays offline.
 
 ## Install
 
@@ -47,6 +64,11 @@ in `third_party/` as an amalgamated header + source — no external dependencies
 ./install.sh --prefix DIR    # install elsewhere
 ./install.sh --uninstall     # remove a recorded install
 ```
+
+`install.sh` also copies a fetched engine (`make engine`) to
+`<prefix>/lib/plusachess/stockfish` when present, and uninstall removes it
+again. Any `stockfish` on your `PATH` or `$PLUSACHESS_STOCKFISH` takes
+precedence — see [Rules & Engine](#rules--engine).
 
 ## Usage
 
@@ -57,7 +79,8 @@ in `third_party/` as an amalgamated header + source — no external dependencies
 On launch, pick a mode:
 
 - `[1]` Pass & Play
-- `[2]` vs AI (you play White)
+- `[2]` vs Stockfish (you play White)
+- `[3]` Play with online AI (pick a free Kilo model)
 - `[q]` Quit
 
 ### Controls
@@ -71,7 +94,7 @@ On launch, pick a mode:
 | `Esc` | Clear input / cancel selection |
 | `u` / `U` | Undo / redo |
 | `l` | Load a FEN position |
-| `p` / `F` | Show PGN / FEN (copy via terminal selection) |
+| `p` / `F` | Show PGN / FEN (`c` copies; selection stays clean — no border) |
 | `?` or `F1` | Help overlay |
 | `r` | Restart game |
 | `s` | Resign (back to mode menu) |
@@ -107,13 +130,74 @@ The board highlights:
 - `l` loads a position from a typed or pasted FEN (4–6 fields; invalid input
   is rejected without touching the game).
 - `p` shows the game as PGN with `[Event]`/`[White]`/`[Black]`/`[Result]`
-  headers and SAN movetext. Copy it with your terminal's selection/copy.
+  headers and SAN movetext. These two overlays render unbordered, so terminal
+  selection copies plain text. Press `c` to copy directly: clipboard on
+  Termux with termux-api, otherwise a file under `~/.cache/plusachess/`
+  (`last.pgn` / `last.fen`) whose path is shown in the overlay.
 
-## AI
+## Rules & Engine
 
-The AI uses minimax with alpha-beta pruning at depth 2 with a simple
-material + central-control evaluation. It plays Black in vs-AI mode.
-Undo steps back past the AI reply so you can retry a move.
+**Rules** are the vendored [chess-library](https://github.com/Disservin/chess-library)
+(`third_party/chess.hpp`, MIT, single header, perft-verified — the library
+used while building Stockfish's winrate model). The old hand-rolled minimax
+engine is gone: no move generation, evaluation, or draw logic is home-grown
+anymore. The test suite pins perft(3) = 8902 through the adapter, so the
+rules are tested, not trusted.
+
+**The opponent** is a real Stockfish, spoken to over UCI as a separate
+process (`src/uci.h`). It gets 600 ms per move (`kSfMoveTimeMs` in
+`src/main.cpp`). Engine output is untrusted: every `bestmove` is re-validated
+against the legal-move list before it touches the board, so a misbehaving
+engine cannot play an illegal move. If the engine is missing, fails to start,
+or dies mid-game, the game pauses with a status hint instead of inventing a
+move — Pass & Play and every rules feature never need it.
+
+### Getting Stockfish
+
+```sh
+make engine    # downloads the official, unmodified Stockfish 19 build for
+               # this machine into engines/<platform>/ (sha256-pinned)
+```
+
+Or put any UCI engine on your `PATH` as `stockfish`, or point
+`$PLUSACHESS_STOCKFISH` at one. `./install.sh` copies the bundled engine to
+`<prefix>/lib/plusachess/` when it is present.
+
+### Playing the online AI
+
+Mode `[3]` fetches the Kilo gateway's free-model catalog (`GET /models`, no
+auth), lets you pick one with the arrow keys, then plays Black with
+single-move chat completions. Keyless by design: no `Authorization` header is
+ever sent (the gateway 401s an unverifiable bearer), and only models the
+gateway marks free (`:free` suffix or `isFree` flag) are listed.
+
+- Needs `curl` on `$PATH` (or `$PLUSACHESS_CURL`); Pass & Play and the rules
+  never touch the network.
+- Slow calls run on worker threads — the status line shows
+  "`<model>` is thinking..." or "Fetching free models..." instead of the
+  screen freezing.
+- DNS/connect hiccups are retried once; if the catalog still cannot be
+  fetched, the picker falls back to the last good list (cached under
+  `~/.cache/plusachess/free-models.txt` and labeled "cached list - offline").
+- Anonymous cap: 200 requests/h per IP; a full game is typically 30–80.
+- Free models may log prompts upstream (the gateway marks
+  `mayTrainOnYourPrompts`) — chess positions, nothing more, but know it.
+- Replies follow an MCP-style structured contract: the model calls a
+  `make_move` tool (`{"move": "e7e5"}`), with `{"move": ...}` JSON content
+  and plain UCI text as fallbacks — `tool_choice` is "auto", so models that
+  reject forced choices still work. Whatever comes back is re-validated
+  against the legal-move list; one corrective retry, then the game pauses
+  with a status hint. The model id lands in the PGN's Black tag.
+
+### Engine licensing
+
+Stockfish is **GPLv3**; PlusaChess is MIT. The engine is never linked,
+vendored, or modified: `make engine` fetches the **unmodified official
+release binary** (sha256 pinned in `scripts/fetch-engine.sh`) and the game
+spawns it as a separate process over a plain-text protocol, which keeps the
+two works independent. Source for the fetched binary:
+[official-stockfish/Stockfish @ sf_19](https://github.com/official-stockfish/Stockfish/tree/sf_19),
+GPLv3 — [https://www.gnu.org/licenses/gpl-3.0.html](https://www.gnu.org/licenses/gpl-3.0.html).
 
 ## More from Mark44928
 

@@ -3,6 +3,10 @@
 plusachess
 *.out
 
+# Fetched Stockfish engine (make engine) — unmodified upstream binaries,
+# never committed (GPLv3 + repo weight); scripts/fetch-engine.sh pins them.
+engines/
+
 # CMake
 build/
 cmake-build-*/

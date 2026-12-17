@@ -22,6 +22,20 @@ echo "$out" | grep -q "would install" && ok || bad "dry-run message"
 bash "$REPO/install.sh" --prefix "$PREFIX_SANDBOX" >/dev/null 2>&1 || bad "install failed"
 [ -x "$PREFIX_SANDBOX/bin/plusachess" ] && ok || bad "binary not installed"
 
+# When a bundled engine exists (after 'make engine'), the installer must place
+# it under <prefix>/lib/plusachess/ so the installed binary resolves it.
+_m="$(uname -m)"; _a=0; [ -x /system/bin/sh ] && _a=1
+case "${PREFIX:-}" in */com.termux/*) _a=1 ;; esac
+_p=""
+case "$_m" in
+    aarch64|arm64) if [ "$_a" = 1 ]; then _p=android-aarch64; else _p=linux-aarch64; fi ;;
+    x86_64|amd64) _p=linux-x86-64 ;;
+    armv7l|armv8l) if [ "$_a" = 1 ]; then _p=android-armv7l; fi ;;
+esac
+if [ -n "$_p" ] && [ -x "$REPO/engines/$_p/stockfish" ]; then
+    [ -x "$PREFIX_SANDBOX/lib/plusachess/stockfish" ] && ok || bad "engine not installed"
+fi
+
 # Uninstall with --yes removes it.
 bash "$REPO/install.sh" --prefix "$PREFIX_SANDBOX" --uninstall --yes >/dev/null 2>&1 || bad "uninstall failed"
 [ ! -e "$PREFIX_SANDBOX/bin/plusachess" ] && ok || bad "binary still present after uninstall"

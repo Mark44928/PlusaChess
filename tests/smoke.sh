@@ -67,12 +67,17 @@ assert_contains "non-TTY guard" "needs a terminal" "$out"
 # otherwise split g++'s assert macro arguments (the clang toolchain tolerated it).
 cat > "$TMPDIR/chess_test.cpp" << 'EOF'
 #include <cassert>
+#include <cstdint>
+#include <functional>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <vector>
 #include "chess.h"
+#include "llm.h"
+#include "uci.h"
 using namespace plusachess;
+using namespace plusachess::llm;
 
 static Square sq(char file, char rank) { return {('8' - rank), (file - 'a')}; }
 
@@ -83,19 +88,13 @@ static Move findMove(const ChessBoard& b, const std::string& s) {
     return Move{{-1, -1}, {-1, -1}};
 }
 
-static void clearBoard(ChessBoard& b) {
-    for (int r = 0; r < 8; ++r)
-        for (int c = 0; c < 8; ++c)
-            b.setPiece(r, c, Piece{PieceType::Empty, Side::White});
-}
-
 static void play(ChessBoard& b, const std::string& s) {
     Move m = findMove(b, s);
     assert(m.from.row >= 0);
     b.makeMove(m);
 }
 
-int main() {
+int main(int, char** argv) {
     // --- Basic board / move generation ---------------------------------
     ChessBoard b;
     std::string fen = b.fen();
@@ -136,39 +135,22 @@ int main() {
     assert(s.moveToSan(findMove(s, "e2e4")) == "e4");
     // Knight capture, no disambiguation needed.
     ChessBoard nc;
-    clearBoard(nc);
-    nc.setPiece(7, 4, Piece{PieceType::King, Side::White});
-    nc.setPiece(0, 4, Piece{PieceType::King, Side::Black});
-    nc.setPiece(5, 5, Piece{PieceType::Knight, Side::White});   // Nf3
-    nc.setPiece(3, 6, Piece{PieceType::Knight, Side::Black});   // Ng5
-    nc.setSideToMove(Side::White);
+    assert(nc.setFen("4k3/8/8/6n1/8/5N2/8/4K3 w - - 0 1"));
     assert(nc.moveToSan(findMove(nc, "f3g5")) == "Nxg5");
     // Pawn capture: file prefix + x.
     ChessBoard pc;
-    clearBoard(pc);
-    pc.setPiece(7, 4, Piece{PieceType::King, Side::White});
-    pc.setPiece(0, 4, Piece{PieceType::King, Side::Black});
-    pc.setPiece(4, 4, Piece{PieceType::Pawn, Side::White});    // Pe4
-    pc.setPiece(3, 3, Piece{PieceType::Pawn, Side::Black});    // pd5
-    pc.setSideToMove(Side::White);
+    assert(pc.setFen("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1"));
     assert(pc.moveToSan(findMove(pc, "e4d5")) == "exd5");
     // Disambiguation: knights b1 and f3 both reach d2 -> Nbd2 / Nfd2.
     ChessBoard d;
-    clearBoard(d);
-    d.setPiece(7, 4, Piece{PieceType::King, Side::White});
-    d.setPiece(0, 4, Piece{PieceType::King, Side::Black});
-    d.setPiece(7, 1, Piece{PieceType::Knight, Side::White});   // Nb1
-    d.setPiece(5, 5, Piece{PieceType::Knight, Side::White});   // Nf3
-    d.setSideToMove(Side::White);
+    assert(d.setFen("4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1"));
     assert(d.moveToSan(findMove(d, "b1d2")) == "Nbd2");
     assert(d.moveToSan(findMove(d, "f3d2")) == "Nfd2");
-    // Promotion with check suffix (queen to e8 checks the king on a8).
+    // Promotion with check suffix (queen to e8 checks the king on a8). The
+    // library generates queens first, so a pieceless "e7e8" resolves to the
+    // queen promotion — the same first match the promotion picker refines.
     ChessBoard p;
-    clearBoard(p);
-    p.setPiece(7, 4, Piece{PieceType::King, Side::White});
-    p.setPiece(0, 0, Piece{PieceType::King, Side::Black});
-    p.setPiece(1, 4, Piece{PieceType::Pawn, Side::White});     // Pe7
-    p.setSideToMove(Side::White);
+    assert(p.setFen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1"));
     assert(p.moveToSan(findMove(p, "e7e8")) == "e8=Q+");
     // Castling SAN (both sides).
     ChessBoard c;
@@ -269,32 +251,22 @@ int main() {
     assert(!pm.parseMove("e2e5", pmv));    // pawn cannot jump three squares
     assert(pm.parseMove("g1f3", pmv));
 
-    // --- AI: minimax polarity + basic tactics ------------------------------
-    // Poisoned pawn: Bxa4 wins a pawn but drops the bishop to Rxa4. The
-    // search must minimize against White's BEST reply, not assume White
-    // cooperates (an earlier bug minimized at every node and grabbed a4).
-    {
-        ChessBoard ai;
-        assert(ai.setFen("4k3/8/8/1b6/P7/8/8/R5K1 b - - 0 1"));
-        Move am = ai.pickAiMove(Side::Black);
-        assert(am.from.row >= 0);
-        assert((am.to != Square{4, 0}));  // not Bxa4
-    }
-    // Mate in one: mirror of fool's mate, Black to move plays Qh4#.
+    // --- Endgame detection (rules; the AI opponent itself is the live
+    // --- engine test below — there is no built-in engine anymore)
+    // Mate-in-one position: Black to move has Qh4#.
     {
         ChessBoard am2;
         assert(am2.setFen("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 1"));
-        Move qh4 = am2.pickAiMove(Side::Black);
+        Move qh4 = findMove(am2, "d8h4");
         assert((qh4.to == Square{4, 7}));  // h4
         assert(am2.moveToSan(qh4) == "Qh4#");
     }
-    // Stalemate: no legal moves -> sentinel move.
+    // Stalemate: no legal moves.
     {
         ChessBoard st;
         assert(st.setFen("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"));
         assert(st.isStalemate(Side::Black));
-        Move sm = st.pickAiMove(Side::Black);
-        assert(sm.from.row < 0);
+        assert(st.legalMoves().empty());
     }
     // moveToSan must not index the board with sentinel/out-of-range moves.
     {
@@ -329,22 +301,266 @@ int main() {
         assert(pgn.find("*") != std::string::npos);
     }
 
+    // --- perft through the adapter: the vendored library's rules, end to
+    // --- end. Depth 3 from the start position = 8902 nodes (the number the
+    // --- chess-library docs pin), which also pins the move-mapping layer.
+    {
+        std::function<std::uint64_t(ChessBoard&, int)> perft =
+            [&](ChessBoard& b, int d) -> std::uint64_t {
+                if (d == 0) return 1;
+                std::vector<Move> moves = b.legalMoves();
+                if (d == 1) return moves.size();
+                std::uint64_t nodes = 0;
+                for (const auto& m : moves) {
+                    ChessBoard c = b;
+                    c.makeMove(m);
+                    nodes += perft(c, d - 1);
+                }
+                return nodes;
+            };
+        ChessBoard pb;
+        assert(perft(pb, 1) == 20);
+        assert(perft(pb, 2) == 400);
+        assert(perft(pb, 3) == 8902);
+    }
+
     // --- Insufficient material (dead position) ---------------------------
     ChessBoard k;
-    clearBoard(k);
-    k.setPiece(0, 0, Piece{PieceType::King, Side::White});
-    k.setPiece(7, 7, Piece{PieceType::King, Side::Black});
+    assert(k.setFen("4k3/8/8/8/8/8/8/4K3 w - - 0 1"));
     assert(k.insufficientMaterial());
-    k.setPiece(7, 6, Piece{PieceType::Rook, Side::White});
-    assert(!k.insufficientMaterial());
+    ChessBoard kr;
+    assert(kr.setFen("4k3/8/8/8/8/8/8/R3K2R w - - 0 1"));
+    assert(!kr.insufficientMaterial());
+
+    // --- UCI bridge: engine-output validation (trust boundary) -------------
+    {
+        ChessBoard u;
+        std::vector<Move> lm = u.legalMoves();
+        Move um;
+        assert(matchUciMove("e2e4", lm, um));
+        assert((um.from == Square{6, 4} && um.to == Square{4, 4}));
+        assert(matchUciMove("g1f3", lm, um));
+        assert(!matchUciMove("e7e8q", lm, um));  // not legal from start
+        assert(!matchUciMove("e2e5", lm, um));   // illegal jump
+        assert(!matchUciMove("e2e4x", lm, um));  // wrong length
+        assert(!matchUciMove("i2i4", lm, um));   // bad file
+        assert(!matchUciMove("", lm, um));
+        assert(!matchUciMove("(none)", lm, um));
+        // Promotion piece must match the engine's choice exactly. This
+        // engine generates ONE promotion move per push (piece preset Queen),
+        // so the UCI char overwrites it — underpromotion included.
+        ChessBoard up;
+        assert(up.setFen("4k3/P7/8/8/8/8/8/4K3 w - - 0 1"));
+        std::vector<Move> upm = up.legalMoves();
+        assert(matchUciMove("a7a8q", upm, um));
+        assert(um.promotion == PieceType::Queen);
+        assert(matchUciMove("a7a8n", upm, um));
+        assert(um.promotion == PieceType::Knight);
+        assert(matchUciMove("a7a8r", upm, um));
+        assert(um.promotion == PieceType::Rook);
+        assert(!matchUciMove("a7a8", upm, um));   // promo char required
+        assert(!matchUciMove("a7a8u", upm, um));  // bad promo char
+        assert(!matchUciMove("e2e4q", lm, um));   // char on a quiet move
+        // findStockfish: explicit env override (this very binary proves the
+        // access() check); an empty PATH finds nothing.
+        setenv("PLUSACHESS_STOCKFISH", argv[0], 1);
+        assert(findStockfish() == argv[0]);
+        unsetenv("PLUSACHESS_STOCKFISH");
+        setenv("PATH", "/nonexistent-dir-xyz", 1);
+        assert(findStockfish().empty());
+    }
+
+    // --- LLM bridge: JSON, free filter, move extraction (pure functions) ---
+    {
+        // Catalog sample: free via isFree, free via :free suffix, paid ones
+        // excluded even at zero price; escaped names survive parsing.
+        const Json cat = parseJson(
+            "{\"data\":["
+            "{\"id\":\"a/b:free\",\"name\":\"A \\\"q\\\" \\u00e9 \\ud83d\\ude00\"},"
+            "{\"id\":\"c/d\",\"name\":\"C\",\"isFree\":true,\"pricing\":{\"prompt\":\"0\"}},"
+            "{\"id\":\"e/f\",\"name\":\"E\",\"pricing\":{\"prompt\":\"0\",\"completion\":\"0\"}},"
+            "{\"id\":\"g/h\",\"isFree\":false}"
+            "]}");
+        const auto models = parseFreeModels(cat);
+        assert(models.size() == 2);
+        assert(models[0].id == "a/b:free");
+        assert(models[1].id == "c/d");
+        // \u00e9 -> UTF-8 C3 A9; surrogate pair -> UTF-8 F0 9F 98 80.
+        assert(models[0].name == "A \"q\" \xc3\xa9 \xf0\x9f\x98\x80");
+        // Malformed input parses to Null — remote bytes never crash us.
+        assert(parseJson("{\"data\":").type == Json::Type::Null);
+        assert(parseJson("").type == Json::Type::Null);
+        const Json nums = parseJson("{\"n\":-3.5e2,\"b\":true,\"z\":null}");
+        assert(nums.find("n")->number == -350.0);
+        assert(nums.find("b")->boolean);
+        assert(nums.find("z")->type == Json::Type::Null);
+        assert(nums.find("missing") == nullptr);
+        // jsonString round-trips through the parser.
+        const std::string weird = "he said \"hi\"\n\t\x01ok";
+        assert(parseJson(jsonString(weird)).string == weird);
+        // Gateway error envelopes become status-line messages.
+        assert(gatewayErrorMessage(parseJson("{\"error\":{\"message\":\"boom\",\"code\":400}}"))
+               == "boom [HTTP 400]");
+        assert(gatewayErrorMessage(parseJson("{\"error\":{\"code\":\"PAID_MODEL_AUTH_REQUIRED\"}}"))
+               == "HTTP PAID_MODEL_AUTH_REQUIRED");
+        assert(gatewayErrorMessage(parseJson("{\"data\":[]}")).empty());
+        // Move extraction from untrusted prose.
+        ChessBoard lb;
+        const auto lmv = lb.legalMoves();
+        Move lm;
+        assert(extractUciMove("e2e4", lmv, lm));
+        assert(extractUciMove("I will play e2e4. Great?", lmv, lm));
+        assert(extractUciMove("**e2e4**", lmv, lm));
+        assert(extractUciMove("e2-e4", lmv, lm));
+        assert(extractUciMove("E2E4", lmv, lm));
+        assert((lm.to == Square{4, 4}));
+        assert(!extractUciMove("e2e5", lmv, lm));  // illegal
+        assert(!extractUciMove("Qh4#", lmv, lm));  // SAN, not coordinates
+        assert(!extractUciMove("", lmv, lm));
+        // Promotion demands an explicit piece char (strict like bestmove).
+        ChessBoard lp;
+        assert(lp.setFen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1"));
+        const auto lpm = lp.legalMoves();
+        assert(extractUciMove("Underpromotion: e7e8n!", lpm, lm));
+        assert(lm.promotion == PieceType::Knight);
+        assert(extractUciMove("e7e8q", lpm, lm));
+        assert(lm.promotion == PieceType::Queen);
+        assert(!extractUciMove("e7e8", lpm, lm));  // no piece char
+        // The prompt's legal list uses the same UCI shape matchUciMove eats.
+        const std::string list = legalListUci(lmv);
+        assert(list.find("e2e4") != std::string::npos);
+        assert(list.find("g1f3") != std::string::npos);
+        assert(legalListUci(lpm).find("e7e8q") != std::string::npos);
+        // Structured reply parsing: make_move tool call, then JSON content.
+        const Json toolReply = parseJson(
+            "{\"choices\":[{\"message\":{\"content\":null,\"tool_calls\":[{\"id\":\"c1\","
+            "\"type\":\"function\",\"function\":{\"name\":\"make_move\","
+            "\"arguments\":\"{\\\"move\\\": \\\"e7e5\\\"}\"}}]}}]}");
+        assert(toolCallMove(toolReply) == "e7e5");
+        // A hallucinated tool name is not the contract.
+        const Json wrongTool = parseJson(
+            "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"eat_pawn\","
+            "\"arguments\":\"{\\\"move\\\": \\\"e7e5\\\"}\"}}]}}]}");
+        assert(toolCallMove(wrongTool).empty());
+        // Non-standard providers: arguments as an object instead of a string.
+        const Json objArgs = parseJson(
+            "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"make_move\","
+            "\"arguments\":{\"move\":\"g1f3\"}}}]}}]}");
+        assert(toolCallMove(objArgs) == "g1f3");
+        assert(toolCallMove(parseJson("{\"choices\":[]}")).empty());
+        assert(toolCallMove(parseJson("garbage")).empty());
+        assert(jsonContentMove("{\"move\": \"d8h4\"}") == "d8h4");
+        assert(jsonContentMove("```json\n{\"move\":\"d8h4\"}\n```") == "d8h4");
+        assert(jsonContentMove("sure! {\"move\": \"e2e4\"} hope that helps") == "e2e4");
+        assert(jsonContentMove("plain e2e4").empty());
+        assert(jsonContentMove("{\"nope\":1}").empty());
+        // Offline catalog cache round-trip (HOME redirected into $TMPDIR).
+        unsetenv("XDG_CACHE_HOME");
+        const std::string cacheHome =
+            std::string(getenv("TMPDIR") ? getenv("TMPDIR") : ".") + "/pcs-cache-test";
+        setenv("HOME", cacheHome.c_str(), 1);
+        assert(saveCachedModels({{"a/b:free", "A"}, {"c/d", ""}}));
+        const auto cachedBack = loadCachedModels();
+        assert(cachedBack.size() == 2);
+        assert(cachedBack[0].id == "a/b:free");
+        assert(cachedBack[1].id == "c/d");
+        // exportText writes into the cache dir (HOME redirected above);
+        // without termux-api the file path is the honest answer.
+        const std::string exp = exportText("last.test", "hello\nworld\n");
+        assert(!exp.empty());
+        if (exp.rfind("saved: ", 0) == 0) {
+            std::ifstream f(exp.substr(7));
+            std::string all, ln;
+            while (std::getline(f, ln)) all += ln + "\n";
+            assert(all == "hello\nworld\n");
+        }
+    }
 
     std::cout << "chess module OK\n";
     return 0;
 }
 EOF
-TMPDIR="$TMPDIR" "$CXX" -Wall -Wextra -std=c++17 -I"$(dirname "$0")/../src" "$TMPDIR/chess_test.cpp" "$(dirname "$0")/../src/chess.cpp" -o "$TMPDIR/chess_test" 2>&1
-"$TMPDIR/chess_test"
+# Test binaries live in an isolated dir so findStockfish()'s exe-relative
+# bundled candidates can never accidentally hit a real engines/ tree.
+TESTBIN="$TMPDIR/pcs-test/bin"
+mkdir -p "$TESTBIN"
+TMPDIR="$TMPDIR" "$CXX" -Wall -Wextra -std=c++17 -pthread \
+    -I"$(dirname "$0")/../src" -I"$(dirname "$0")/../third_party" \
+    "$TMPDIR/chess_test.cpp" "$(dirname "$0")/../src/chess.cpp" -o "$TESTBIN/chess_test" 2>&1
+"$TESTBIN/chess_test"
 assert_eq "chess module" "chess module OK" "chess module OK"
+
+# Test 5: Stockfish UCI bridge — drives the real binary: handshake, a search
+# from the start position, move validation, a second search from the resulting
+# position, and clean shutdown. Every read in the bridge is deadline-bounded,
+# so this cannot hang even against a wedged engine. Skipped (not failed) when
+# no engine exists anywhere: $PLUSACHESS_STOCKFISH, PATH, or the repo-bundled
+# engines/<platform>/ copy from 'make engine' (bare CI runners have none).
+ENGINE=""
+if [ -n "${PLUSACHESS_STOCKFISH:-}" ] && [ -x "${PLUSACHESS_STOCKFISH}" ]; then
+    ENGINE="$PLUSACHESS_STOCKFISH"
+elif command -v stockfish >/dev/null 2>&1; then
+    ENGINE="$(command -v stockfish)"
+else
+    _m="$(uname -m)"; _a=0
+    if [ -x /system/bin/sh ]; then _a=1; fi
+    case "${PREFIX:-}" in */com.termux/*) _a=1 ;; esac
+    _p=""
+    case "$_m" in
+        aarch64|arm64) if [ "$_a" = 1 ]; then _p=android-aarch64; else _p=linux-aarch64; fi ;;
+        x86_64|amd64) _p=linux-x86_64 ;;
+        armv7l|armv8l) if [ "$_a" = 1 ]; then _p=android-armv7l; fi ;;
+    esac
+    if [ -n "$_p" ] && [ -x "$(dirname "$0")/../engines/$_p/stockfish" ]; then
+        ENGINE="$(cd "$(dirname "$0")/.." && pwd)/engines/$_p/stockfish"
+    fi
+fi
+if [ -n "$ENGINE" ]; then
+    cat > "$TMPDIR/uci_live_test.cpp" << 'EOF'
+#include <cassert>
+#include <iostream>
+#include <string>
+#include "uci.h"
+using namespace plusachess;
+
+int main() {
+    std::string exe = findStockfish();
+    assert(!exe.empty());
+    Stockfish sf;
+    assert(sf.start(exe));
+    assert(sf.running());
+    sf.newGame();
+    ChessBoard b;
+    Move m;
+    std::string mv;
+    assert(sf.think("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 200, mv));
+    assert(matchUciMove(mv, b.legalMoves(), m));
+    b.makeMove(m);
+    // The engine keeps state across moves; the next search validates too.
+    assert(sf.think(b.fullFen(), 200, mv));
+    assert(matchUciMove(mv, b.legalMoves(), m));
+    sf.stop();
+    assert(!sf.running());
+    std::cout << "uci bridge OK\n";
+    return 0;
+}
+EOF
+    if TMPDIR="$TMPDIR" "$CXX" -Wall -Wextra -std=c++17 -pthread \
+        -I"$(dirname "$0")/../src" -I"$(dirname "$0")/../third_party" \
+        "$TMPDIR/uci_live_test.cpp" "$(dirname "$0")/../src/chess.cpp" -o "$TESTBIN/uci_live_test" 2>&1; then
+        if PLUSACHESS_STOCKFISH="$ENGINE" "$TESTBIN/uci_live_test"; then
+            pass=$((pass+1))
+        else
+            echo "FAIL: uci bridge live test"
+            fail=$((fail+1))
+        fi
+    else
+        echo "FAIL: uci bridge live test did not compile"
+        fail=$((fail+1))
+    fi
+else
+    pass=$((pass+1))  # skipped: no engine via env, PATH, or engines/
+fi
 
 echo ""
 echo "Results: $pass passed, $fail failed"
