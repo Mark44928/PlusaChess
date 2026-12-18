@@ -56,9 +56,28 @@ std::string spinGlyph(int frame) {
     return kSpin[frame % 10];
 }
 
-// Per-move search budget for the Stockfish bridge: caps the UI stall and
-// battery drain on phones. Raise for a stronger (slower) engine.
-constexpr int kSfMoveTimeMs = 600;
+// Engine difficulty levels for vs Stockfish / Blindfold: Stockfish's own
+// Skill Level (0-20) plus the per-move search budget. Hard reproduces the
+// original full-strength 600 ms opponent, so the default behavior is kept.
+struct SfLevel {
+    const char* name;
+    int skill;
+    int moveTimeMs;
+};
+constexpr int kSfLevelCount = 3;
+constexpr int kDefaultSfLevel = 2;
+const SfLevel& sfLevelAt(int i) {
+    static const SfLevel kLevels[kSfLevelCount] = {
+        {"Easy",   1, 250},
+        {"Normal", 8, 400},
+        {"Hard",  20, 600},
+    };
+    return kLevels[i % kSfLevelCount];
+}
+
+// Hint search budget (key H): a wider search than a normal engine move, so
+// the suggested move is worth trusting even on Easy difficulty settings.
+constexpr int kHintMoveTimeMs = 800;
 
 // Analysis search budget (key A): depth cap plus a per-position movetime
 // cap, so a full-game review bounds its own wall time on slow devices.
@@ -111,12 +130,14 @@ const char* const kHelpText =
     "  Promotion: [q] Queen [r] Rook [b] Bishop [n] Knight\n"
     "\n"
     "Game\n"
-    "  A analyse (a on game over)   u/U undo/redo   l FEN   p/F PGN/FEN (c copies)\n"
-    "  s resign (menu: s = Settings)   v flip   t theme   r restart\n"
+    "  A analyse (a on game over)   H hint (Stockfish suggestion)\n"
+    "  u/U undo/redo   l FEN   p/F PGN/FEN (c copies)   r restart\n"
+    "  s resign (menu: s = Settings)   v flip   t theme\n"
     "  m menu (game over)   q quit (asks mid-game)   ? or F1 this help\n"
     "\n"
     "Overlays: j/k up/down, PgUp/PgDn scroll, Esc closes (any key\n"
-    "closes help/PGN/FEN). Settings: t theme + v flip act, any key closes\n"
+    "closes help/PGN/FEN). Settings: t theme, v flip (Play on Person),\n"
+    "d engine level, c side (White/Black); Esc closes\n"
     "\n"
     "Board colors\n"
     "  White block cursor   Yellow selected   Cyan dot target\n"
@@ -138,8 +159,11 @@ const char* const kTips[] = {
     "The analysis board preview follows your selection.",
     "Load any position with l; export PGN with p.",
     "Press s at the menu for settings: board themes and flip.",
+    "Press H for a Stockfish hint on your turn.",
+    "Menu s: d cycles engine level (Easy/Normal/Hard).",
+    "Menu s: c switches playing White or Black vs Stockfish.",
 };
-constexpr int kTipCount = 11;
+constexpr int kTipCount = 14;
 
 // Board themes: square pair plus the two highlight colors that must never
 // match the squares (cursor white and check red are universal).
@@ -170,35 +194,43 @@ const BoardTheme& themeAt(int i) {
     return kThemes[i % kThemeCount];
 }
 
-// The chosen theme persists across sessions in ~/.config/plusachess.
-std::string themePath() {
+// The chosen settings persist across sessions in ~/.config/plusachess
+// (one small int file per setting: theme.txt, level.txt, side.txt).
+std::string settingPath(const char* file) {
     const char* home = std::getenv("HOME");
     if (!home || !*home) return {};
-    return std::string(home) + "/.config/plusachess/theme.txt";
+    return std::string(home) + "/.config/plusachess/" + file;
 }
 
-int loadTheme() {
-    const std::string p = themePath();
-    if (p.empty()) return 0;
+int loadSettingInt(const char* file, int fallback, int count) {
+    const std::string p = settingPath(file);
+    if (p.empty()) return fallback;
     FILE* f = std::fopen(p.c_str(), "r");
-    if (!f) return 0;
+    if (!f) return fallback;
     int v = -1;
     if (std::fscanf(f, "%d", &v) != 1) v = -1;
     std::fclose(f);
-    return (v >= 0 && v < kThemeCount) ? v : 0;
+    return (v >= 0 && v < count) ? v : fallback;
 }
 
-void saveTheme(int idx) {
-    const std::string p = themePath();
+void saveSettingInt(const char* file, int value) {
+    const std::string p = settingPath(file);
     if (p.empty()) return;
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
     if (ec) return;
     if (FILE* f = std::fopen(p.c_str(), "w")) {
-        std::fprintf(f, "%d\n", idx);
+        std::fprintf(f, "%d\n", value);
         std::fclose(f);
     }
 }
+
+int loadTheme() { return loadSettingInt("theme.txt", 0, kThemeCount); }
+void saveTheme(int idx) { saveSettingInt("theme.txt", idx); }
+int loadDifficulty() { return loadSettingInt("level.txt", kDefaultSfLevel, kSfLevelCount); }
+void saveDifficulty(int idx) { saveSettingInt("level.txt", idx); }
+int loadSide() { return loadSettingInt("side.txt", 0, 2); }  // 0 = White, 1 = Black
+void saveSide(int idx) { saveSettingInt("side.txt", idx); }
 
 // The online-AI contract, sent as the system message every move. Precise on
 // purpose: vague prompts made weak free models wander (prose, invented
@@ -254,12 +286,16 @@ int main(int argc, char** argv) {
                 << "  l                 load a FEN position\n"
                 << "  p / F             show PGN / FEN (c copies & closes)\n"
                 << "  A / a (game over)  analyse the game (Stockfish review)\n"
+                << "  H                 hint: Stockfish's suggestion for this position\n"
                 << "  v                 flip board (Play on Person)\n"
                 << "  t                 cycle board theme\n"
                 << "  s                 resign (menu: s opens settings)\n"
                 << "  m                 back to the menu (on game over)\n"
                 << "  j/k, PgUp/PgDn    browse the analysis lists\n"
-                << "  ? or F1           help     r restart   q quit (asks mid-game)\n";
+                << "  ? or F1           help     r restart   q quit (asks mid-game)\n"
+                << "\n"
+                << "Settings (s at the menu): t theme, v flip, d engine level\n"
+                << "  (Easy/Normal/Hard), c play as White/Black vs Stockfish.\n";
             return 0;
         }
     }
@@ -306,6 +342,8 @@ int main(int argc, char** argv) {
     std::vector<Square> legalTargets;  // destinations for the selected piece
     bool boardFlipped = false;  // Play on Person: Black at the bottom
     int themeIdx = loadTheme();  // persisted board theme (~/.config/plusachess)
+    int difficultyIdx = loadDifficulty();  // Stockfish level (Easy/Normal/Hard)
+    Side humanSide = loadSide() == 1 ? Side::Black : Side::White;  // vs Stockfish
     bool blind = false;         // blindfold: board hidden, typed moves only
     std::string tipMsg;         // randomized menu tip
     int lastTip = -1;
@@ -357,6 +395,7 @@ int main(int argc, char** argv) {
     auto ai = std::make_shared<AIState>();
     int spinFrame = 0;       // heartbeat frame for the busy spinner
     bool pendingAi = false;  // VsAI think deferred one frame so its status renders
+    bool pendingHint = false;  // hint search deferred one frame (key H)
     int llmAttempt = 0;      // corrective-retry counter (max two attempts)
 
     // 300 ms heartbeat: posts Custom events while the busy flag is up so the
@@ -602,17 +641,59 @@ int main(int argc, char** argv) {
         history.push_back(snapshotNow());
     };
 
+    // Queue the AI reply when it is the engine's turn (VsAI: the side that is
+    // not humanSide; VsOnline: Black, since the human is always White).
+    auto maybeAI = [&]() {
+        if (gameOver) return;
+        if (mode == Mode::VsAI) {
+            if (board.sideToMove() == humanSide) return;
+            // Defer the blocking engine call one loop iteration: the
+            // "thinking" status renders first, so the board never freezes
+            // without feedback.
+            ai->busy = true;
+            pendingAi = true;
+            statusMsg = "Stockfish is thinking...";
+            moveError = false;
+            startHeartbeat();
+            screen.PostEvent(Event::Custom);
+            return;
+        }
+        if (mode != Mode::VsOnline || board.sideToMove() != Side::Black) return;
+        if (ai->busy) return;  // a reply is already in flight
+        // Online AI: one keyless chat completion per move, on the worker
+        // thread so the TUI keeps rendering a "thinking" status instead of
+        // looking hung. The reply is prose we do not trust — the Custom
+        // handler re-validates it before committing, with one corrective
+        // retry.
+        llmAttempt = 0;
+        launchLLM(
+            kLlmSys,
+            "FEN: " + board.fullFen() +
+                "\nYour legal moves: " + llm::legalListUci(board.legalMoves()) +
+                "\nCall make_move with exactly one move from that list.");
+    };
+
     auto startNewGame = [&]() {
         resetGameState();
         showMenu = false;
+        if (mode == Mode::VsAI) {
+            // Your side sits at the bottom; as Black the engine moves first.
+            boardFlipped = humanSide == Side::Black;
+            cursor = humanSide == Side::Black ? Square{1, 4} : Square{6, 4};
+        } else if (mode == Mode::VsOnline) {
+            boardFlipped = false;
+        }
         statusMsg = (mode == Mode::VsAI && blind)
-                        ? "Blindfold: you are White. Type moves like e2e4."
-                        : (mode == Mode::VsAI) ? "White to move. You are White."
-                                               : "White to move.";
+                        ? "Blindfold: you are " + sideName(humanSide) + ". Type moves like e2e4."
+                        : (mode == Mode::VsAI)
+                              ? sideName(board.sideToMove()) + " to move. You are " +
+                                    sideName(humanSide) + "."
+                              : "White to move.";
         // vs Stockfish: the engine must be up before the game starts; a
         // missing or broken engine bounces back to the menu with a hint.
         // Rematches reuse the running process (ucinewgame resets its state).
         if (mode == Mode::VsAI) {
+            const SfLevel& lvl = sfLevelAt(difficultyIdx);
             if (stockfishExe.empty() ||
                 (!engine.running() && !engine.start(stockfishExe))) {
                 showMenu = true;
@@ -621,7 +702,15 @@ int main(int argc, char** argv) {
                     : "Stockfish failed to start - check the engine binary.";
                 return;
             }
+            // Apply the chosen strength before ucinewgame so it sticks for
+            // every search of this game.
+            if (!engine.setOption("Skill Level", std::to_string(lvl.skill))) {
+                showMenu = true;
+                statusMsg = "Stockfish failed to configure - check the engine binary.";
+                return;
+            }
             engine.newGame();
+            if (board.sideToMove() != humanSide) maybeAI();
         }
     };
 
@@ -698,7 +787,7 @@ int main(int argc, char** argv) {
         Move m{{-1, -1}, {-1, -1}};
         // Engine output is untrusted: matchUciMove re-validates the bestmove
         // against the legal moves before anything commits.
-        if (engine.think(board.fullFen(), kSfMoveTimeMs, uci) &&
+        if (engine.think(board.fullFen(), sfLevelAt(difficultyIdx).moveTimeMs, uci) &&
             matchUciMove(uci, board.legalMoves(), m) && m.from.row >= 0) {
             commitMove(m);
             return;
@@ -709,34 +798,45 @@ int main(int argc, char** argv) {
         moveError = true;
     };
 
-    auto maybeAI = [&]() {
-        if (gameOver) return;
-        if (mode == Mode::VsAI) {
-            if (board.sideToMove() != Side::Black) return;
-            // Defer the blocking engine call one loop iteration: the
-            // "thinking" status renders first, so the board never freezes
-            // without feedback.
-            ai->busy = true;
-            pendingAi = true;
-            statusMsg = "Stockfish is thinking...";
-            moveError = false;
-            startHeartbeat();
-            screen.PostEvent(Event::Custom);
+    // Hint (key H): ask the game engine for its preferred move in the current
+    // position and show it in the status line. Runs from the Custom handler so
+    // the "looking for a hint" status renders first; always searches at full
+    // strength, then restores the chosen difficulty for later moves.
+    auto runHint = [&]() {
+        if (stockfishExe.empty() || (!engine.running() && !engine.start(stockfishExe))) {
+            statusMsg = stockfishExe.empty()
+                ? "Hints need Stockfish - run 'make engine' (or pkg install stockfish)."
+                : "Stockfish failed to start - no hint.";
+            moveError = true;
             return;
         }
-        if (mode != Mode::VsOnline || board.sideToMove() != Side::Black) return;
-        if (ai->busy) return;  // a reply is already in flight
-        // Online AI: one keyless chat completion per move, on the worker
-        // thread so the TUI keeps rendering a "thinking" status instead of
-        // looking hung. The reply is prose we do not trust — the Custom
-        // handler re-validates it before committing, with one corrective
-        // retry.
-        llmAttempt = 0;
-        launchLLM(
-            kLlmSys,
-            "FEN: " + board.fullFen() +
-                "\nYour legal moves: " + llm::legalListUci(board.legalMoves()) +
-                "\nCall make_move with exactly one move from that list.");
+        const int skill = sfLevelAt(difficultyIdx).skill;
+        engine.setOption("Skill Level", "20");
+        std::string uci;
+        Move m{{-1, -1}, {-1, -1}};
+        if (engine.think(board.fullFen(), kHintMoveTimeMs, uci) &&
+            matchUciMove(uci, board.legalMoves(), m) && m.from.row >= 0) {
+            statusMsg = "Hint: " + board.moveToSan(m) + " (" + uci + ")";
+            moveError = false;
+        } else {
+            statusMsg = "No hint available.";
+            moveError = true;
+        }
+        engine.setOption("Skill Level", std::to_string(skill));
+    };
+
+    // Human may only move on their own turn: Play on Person always; vs
+    // Stockfish / Blindfold only on humanSide; Online AI human is White.
+    // Without this gate cursor moves or typed moves played FOR the engine
+    // while it was thinking (seconds-long window with the online AI).
+    auto humanToMove = [&]() -> bool {
+        if (mode == Mode::VsAI) return board.sideToMove() == humanSide;
+        if (mode == Mode::VsOnline) return board.sideToMove() == Side::White;
+        return true;
+    };
+    auto aiWaitMsg = [&]() -> std::string {
+        return std::string("Wait - ") + (mode == Mode::VsAI ? "Stockfish" : "Online AI") +
+               " is moving.";
     };
 
     auto undo = [&]() {
@@ -748,16 +848,16 @@ int main(int argc, char** argv) {
         size_t target = histPos - 1;
         // Vs AI: step back past the AI reply too, so the human can retry.
         if (mode == Mode::VsAI && target > 0 &&
-            history[target].board.sideToMove() == Side::Black)
+            history[target].board.sideToMove() != humanSide)
             --target;
         histPos = target;
         restore(history[histPos]);
-        // Vs AI: a restored position with Black to move (e.g. a FEN loaded
-        // with Black first) still needs the AI to reply, or the game would
-        // sit waiting on nobody. The deterministic reply keeps history
-        // consistent (commitMove truncates the redo tail). Set the status
-        // afterwards so the AI's turn info does not clobber it.
-        if (mode == Mode::VsAI && !gameOver && board.sideToMove() == Side::Black)
+        // Vs AI: a restored position with the engine to move (e.g. a FEN
+        // loaded with the engine first) still needs a reply, or the game
+        // would sit waiting on nobody. commitMove truncates the redo tail so
+        // history stays consistent. Set the status afterwards so the AI's
+        // turn info does not clobber it.
+        if (mode == Mode::VsAI && !gameOver && board.sideToMove() != humanSide)
             maybeAI();
         statusMsg = "Move undone. " + turnStatus();
     };
@@ -770,9 +870,9 @@ int main(int argc, char** argv) {
         }
         ++histPos;
         restore(history[histPos]);
-        // Vs AI: if the restored position is Black to move (human move played,
-        // AI reply not yet recorded), let the deterministic AI reply again.
-        if (mode == Mode::VsAI && !gameOver && board.sideToMove() == Side::Black)
+        // Vs AI: if the restored position has the engine to move (human move
+        // recorded, reply not yet), let the engine reply again.
+        if (mode == Mode::VsAI && !gameOver && board.sideToMove() != humanSide)
             maybeAI();
         statusMsg = "Move redone. " + turnStatus();
     };
@@ -809,6 +909,11 @@ int main(int argc, char** argv) {
 
     // Enter on the cursor square: select, move, or deselect.
     auto cursorAction = [&]() {
+        if (!humanToMove()) {
+            statusMsg = aiWaitMsg();
+            moveError = false;
+            return true;
+        }
         auto isOwnPiece = [&](Square sq) {
             Piece p = board.at(sq);
             return p.type != PieceType::Empty && p.color == board.sideToMove();
@@ -936,11 +1041,14 @@ int main(int argc, char** argv) {
         // loaded from a FEN keep their fullmove number, e.g. "20... d5").
         Side firstSide = history.empty() ? Side::White : history[0].board.sideToMove();
         int firstNum = history.empty() ? 1 : history[0].board.fullmoveNumber();
-        return buildPgn(sans, resultTag, firstSide, firstNum,
-                        (mode == Mode::VsAI) ? "Human" : "White",
-                        (mode == Mode::VsAI) ? "Stockfish"
-                        : (mode == Mode::VsOnline) ? pickedModel
-                                                   : "Black");
+        const std::string whiteName =
+            (mode == Mode::VsAI) ? (humanSide == Side::White ? "Human" : "Stockfish")
+                                 : "White";
+        const std::string blackName =
+            (mode == Mode::VsAI) ? (humanSide == Side::Black ? "Human" : "Stockfish")
+            : (mode == Mode::VsOnline) ? pickedModel
+                                       : "Black";
+        return buildPgn(sans, resultTag, firstSide, firstNum, whiteName, blackName);
     };
 
     // Render one overlay full-screen (they replace the board while open).
@@ -986,10 +1094,17 @@ int main(int argc, char** argv) {
                 }));
             }
             slines.push_back(separator());
+            const SfLevel& lvl = sfLevelAt(difficultyIdx);
             slines.push_back(text(std::string("  Flip board:   ") +
                                   (boardFlipped ? "on " : "off") +
                                   "      v  toggle (Play on Person)"));
-            slines.push_back(text("Esc: close (t and v act; any other key closes)") | dim);
+            slines.push_back(text(std::string("  Engine level: ") + lvl.name +
+                                  " (skill " + std::to_string(lvl.skill) + ", " +
+                                  std::to_string(lvl.moveTimeMs) +
+                                  " ms)   d  cycle (Easy/Normal/Hard)"));
+            slines.push_back(text(std::string("  Play as:      ") + sideName(humanSide) +
+                                  "   c  toggle (vs Stockfish / Blindfold)"));
+            slines.push_back(text("Esc: close (t v d c act; any other key closes)") | dim);
             body = vbox(std::move(slines));
         } else if (overlay == Overlay::Pgn) {
             const std::string hint = copyHint.empty()
@@ -1227,7 +1342,7 @@ int main(int argc, char** argv) {
             ai->busy.load() ? spinGlyph(spinFrame) + " " : std::string();
         if (showMenu) {
             footer = vbox({text(spin + statusMsg) | center | dim,
-                           text("[s] Settings: board theme, flip") | center | dim,
+                           text("[s] Settings: theme, flip, engine level, side") | center | dim,
                            text("Tip: " + tipMsg) | center | dim});
         } else if (gameOver && ai->busy.load()) {
             // Analysis of a finished game: keep the progress visible instead
@@ -1254,7 +1369,7 @@ int main(int argc, char** argv) {
                 input,
             });
             Element hintLine =
-                text(" [?]help [u/U]undo [l]FEN [p]/[F]PGN/FEN [A]nalyse [r]eset [s]resign [q]uit") |
+                text(" [?]help [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") |
                 dim;
             footer = vbox({statusLine, hintLine});
         }
@@ -1276,6 +1391,12 @@ int main(int argc, char** argv) {
         // --- Async AI results land here; the main thread applies them ------
         if (event == Event::Custom) {
             if (ai->busy.load()) ++spinFrame;
+            if (pendingHint) {  // deferred hint search; its status rendered first
+                pendingHint = false;
+                ai->busy = false;
+                runHint();
+                return true;
+            }
             if (pendingAi) {  // deferred VsAI think; its status already rendered
                 pendingAi = false;
                 ai->busy = false;
@@ -1494,6 +1615,7 @@ int main(int argc, char** argv) {
                     pickedModel = freeModels[modelSel].id;
                     mode = Mode::VsOnline;
                     blind = false;
+                    humanSide = Side::White;  // online AI always plays Black
                     overlay = Overlay::None;
                     startNewGame();
                     return true;
@@ -1546,6 +1668,16 @@ int main(int argc, char** argv) {
                 // the P&P gate lives in the in-game handler.
                 if (event == Event::Character('v')) {
                     boardFlipped = !boardFlipped;
+                    return true;
+                }
+                if (event == Event::Character('d')) {
+                    difficultyIdx = (difficultyIdx + 1) % kSfLevelCount;
+                    saveDifficulty(difficultyIdx);
+                    return true;
+                }
+                if (event == Event::Character('c')) {
+                    humanSide = (humanSide == Side::White) ? Side::Black : Side::White;
+                    saveSide(humanSide == Side::Black ? 1 : 0);
                     return true;
                 }
                 overlay = Overlay::None;  // any other key closes
@@ -1676,6 +1808,23 @@ int main(int argc, char** argv) {
         }
 
         // --- In-game commands ------------------------------------------------
+        // Hint (uppercase H): lowercase h is the h-file in typed moves, so
+        // the hint key must never be lowercase.
+        if (event == Event::Character('H')) {
+            if (ai->busy) return true;
+            if (stockfishExe.empty()) {
+                statusMsg = "Hints need Stockfish - run 'make engine' (or pkg install stockfish).";
+                moveError = true;
+                return true;
+            }
+            ai->busy = true;
+            pendingHint = true;
+            statusMsg = "Stockfish is looking for a hint...";
+            moveError = false;
+            startHeartbeat();
+            screen.PostEvent(Event::Custom);
+            return true;
+        }
         if (event == Event::Character('r')) { startNewGame(); return true; }
         // Resign: current side concedes, board resets, back to the mode menu.
         if (event == Event::Character('s')) {
@@ -1752,6 +1901,12 @@ int main(int argc, char** argv) {
         // Enter arrives as Event::Return (not a '\n' character).
         if (event == Event::Return) {
             if (!inputBuf.empty()) {
+                if (!humanToMove()) {
+                    statusMsg = aiWaitMsg();
+                    moveError = false;
+                    inputBuf.clear();
+                    return true;
+                }
                 Move m;
                 if (board.parseMove(inputBuf, m)) {
                     // A pawn reaching the last rank needs a piece choice first.

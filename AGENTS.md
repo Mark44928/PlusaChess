@@ -88,7 +88,39 @@ Makefile
   models one promotion move per push); a missing engine bounces mode [2] back
   to the menu, a mid-game death pauses with a status hint — `r`/`u`/`s`/`q`
   still respond; all reads are select()-bounded, so a hung engine cannot
-  wedge the TUI.
+  wedge the TUI. `newGame()` sends `ucinewgame` then `isready` before
+  waiting for `readyok` — `ucinewgame` itself produces no reply, and reading
+  without the isready froze every vs-Stockfish start for the 5 s timeout.
+  `setOption(name, value)` sends setoption + isready/readyok and returns
+  false on a dead engine. Difficulty (Settings `d`, persisted in
+  `~/.config/plusachess/level.txt`) is Stockfish's `Skill Level` plus the
+  move budget: Easy 1/250 ms, Normal 8/400 ms, Hard 20/600 ms (Hard is the
+  default and reproduces the original full-strength opponent). `startNewGame`
+  applies it via `setOption("Skill Level", …)` BEFORE `ucinewgame`, after
+  restarting a dead engine. Online AI always plays Black (humanSide forced
+  White at pick).
+- Play as Black (vs Stockfish / Blindfold): `humanSide` in `main.cpp`,
+  toggled by Settings `c` and persisted in `~/.config/plusachess/side.txt`.
+  The engine is the side that is NOT `humanSide`: `maybeAI` queues it when
+  `board.sideToMove() != humanSide`, `startNewGame` sets
+  `boardFlipped = (humanSide == Black)`, moves the cursor to e7 and calls
+  `maybeAI()` when White (the engine) starts; undo/redo step back past the
+  reply whenever `history[target].board.sideToMove() != humanSide` and replay
+  the engine move when the restored position is `!= humanSide`; PGN names
+  swap (`Stockfish`/`Human`).
+- Move turn gate: `humanToMove()` — Play on Person always; VsAI only on
+  `humanSide`; VsOnline only for White. `cursorAction()` and the typed-move
+  Enter submit both refuse with "Wait - <engine> is moving." when it is the
+  engine's turn. Before this gate the cursor/typed moves could play FOR the
+  engine while it was thinking (a seconds-long window with the online AI).
+- Hint (key `H` — uppercase, because lowercase `h` must stay the h-file in
+  typed moves, like the `f`-flip lesson): asks the game Stockfish for its
+  preferred move in the current position and prints `Hint: <san> (<uci>)` in
+  the status line. Deferred via `pendingHint` + a Custom event exactly like
+  `pendingAi` (status renders first); uses the main `engine` (starts it
+  lazily in P&P), always searches at Skill Level 20 / 800 ms and restores the
+  chosen difficulty afterwards; engine init failures report a status and no
+  move is touched. Works in Blindfold too (the hint is text).
 - Online AI mode (`src/llm.h`, menu `[3]`): a free LLM plays Black via the
   keyless Kilo gateway (OpenAI-compatible). Invariants: keyless means NO
   Authorization header ever (the gateway 401s unverifiable bearers); free
@@ -148,19 +180,24 @@ Makefile
   `Mode::PassAndPlay`); `[4]` Blindfold = VsAI with `blind` set — the board
   area renders a BLINDFOLD panel (move list + status carry the game),
   arrows/Enter-on-cursor are disabled with a hint, and `postMoveStatus`
-  announces every move ("e5 played - White to move.").
+  announces every move ("e5 played - White to move."). Blindfold uses
+  `humanSide` too ("Blindfold: you are Black. Type moves like e2e4.").
 - Settings overlay (key `s` at the mode menu only): `t` cycles `themeAt()`
   (each row previews the theme's six swatches: light/dark/last-move/capture,
   rendered with `bgcolor`),
   `v` toggles the flip (ungated at the menu - it is a display
-  preference; the in-game `v` stays P&P-only); Esc or any other key closes.
+  preference; the in-game `v` stays P&P-only), `d` cycles engine difficulty
+  (`sfLevelAt`: Easy/Normal/Hard), `c` toggles `humanSide` (White/Black vs
+  Stockfish / Blindfold); Esc or any other key closes.
   Resign is NOT in Settings - in an active game `s` resigns again (and is
   busy-gated); `t`/`v` also stay as direct in-game shortcuts. The flip key
   must never be an a-h/1-8 move character - `f` once stole the f-file and
   broke every typed move like f2f3. The menu
   footer always shows the `[s] Settings` line, and the chosen theme
   persists across sessions in `~/.config/plusachess/theme.txt` (`saveTheme`
-  on every cycle, `loadTheme` at startup).
+  on every cycle, `loadTheme` at startup); difficulty and side persist in
+  sibling `level.txt` and `side.txt` through the same `loadSettingInt` /
+  `saveSettingInt` helpers.
 - Quit guard: `q` mid-game (moves played, not game over) arms a
   confirmation - a second `q` exits, any other key disarms; the menu and
   game-over quit immediately. `confirmQuit` resets on every non-q event.
@@ -190,8 +227,9 @@ Makefile
   ticks after every ply. The VsAI engine call is synchronous: `maybeAI`
   defers it one loop iteration (`pendingAi` + Custom) so "Stockfish is
   thinking..." renders before the freeze; `runVsAiMove` runs it from the
-  Custom handler. Never call `engine.think` on the main thread without that
-  deferral.
+  Custom handler. The hint search (`pendingHint` + Custom → `runHint`) uses
+  the same one-frame deferral. Never call `engine.think` on the main thread
+  without that deferral.
 - Rendering and input in `main.cpp`.
 - Board geometry lives in two places: the `CELL_W` constant and
   `boardRows()` (labels, cells, and padding all derive from it).

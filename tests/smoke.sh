@@ -626,6 +626,7 @@ fi
 if [ -n "$ENGINE" ]; then
     cat > "$TMPDIR/uci_live_test.cpp" << 'EOF'
 #include <cassert>
+#include <chrono>
 #include <iostream>
 #include <string>
 #include "uci.h"
@@ -637,7 +638,16 @@ int main() {
     Stockfish sf;
     assert(sf.start(exe));
     assert(sf.running());
+    // Regression: newGame used to wait 5 s for a readyok that ucinewgame
+    // never sends (it froze the UI on every vs-Stockfish start).
+    const auto t0 = std::chrono::steady_clock::now();
     sf.newGame();
+    const auto ngMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - t0).count();
+    assert(ngMs < 2500);
+    // Difficulty option round-trip (Settings d sends Skill Level 0-20).
+    assert(sf.setOption("Skill Level", "5"));
+    assert(sf.setOption("Skill Level", "20"));
     ChessBoard b;
     Move m;
     std::string mv;
@@ -666,6 +676,7 @@ int main() {
     assert(pr.haveScore && !pr.isMate && pr.cp < -300);
     sf.stop();
     assert(!sf.running());
+    assert(!sf.setOption("Skill Level", "5"));  // stopped engine refuses
     std::cout << "uci bridge OK\n";
     return 0;
 }

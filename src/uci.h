@@ -223,10 +223,25 @@ public:
 
     // ucinewgame + isready: clears the engine's hash between games.
     // Best-effort — a missed readyok only costs the next search its sync.
+    // The isready is required: ucinewgame itself produces no reply, and
+    // reading for a readyok that never comes stalls the caller for the full
+    // 5 s timeout (it froze the UI on every vs-Stockfish game start).
     void newGame() {
         if (!running()) return;
         if (!send("ucinewgame")) return;
+        if (!send("isready")) return;
         readUntil("readyok", 5000);
+    }
+
+    // Set one UCI option (e.g. "Skill Level") and flush with isready/readyok
+    // so the next search sees it. False on write failure, timeout or a dead
+    // engine (fail() reaps it; the caller pauses with a status hint).
+    bool setOption(const std::string& name, const std::string& value) {
+        if (!running()) return false;
+        if (!send("setoption name " + name + " value " + value)) return fail();
+        if (!send("isready")) return fail();
+        if (!readUntil("readyok", 5000)) return fail();
+        return true;
     }
 
     // position fen <fen> + go movetime <ms>; on success out holds the best
