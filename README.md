@@ -26,8 +26,14 @@ opponent — Stockfish.
   no signup, no API key. Needs `curl` (200 requests/h anonymous cap). Model
   replies are untrusted prose — every move is re-validated against the
   legal-move list before it touches the board.
-- Unicode chess pieces with colored board, file/rank coordinates
-- Two ways to move: cursor-driven (arrows + Enter) or typed algebraic (`e2e4`)
+- **Game analysis** (`A`) — a Chess.com-style review computed by the bundled
+  Stockfish: per-move verdicts (★ Best, ! Excellent, ✓ Good, ?! Inaccuracy,
+  ? Mistake, ?? Blunder), accuracy % and ACPL per player, phase splits, an
+  eval glyph strip, a board preview that follows the move selection, and
+  "best was …" hints on the bad moves.
+- Bold Unicode chess pieces on a colored board with file/rank coordinates
+- Three ways to move: mouse click, cursor-driven (arrows + Enter) or typed
+  algebraic (`e2e4`)
 - Legal-move highlighting for the selected piece (dots for quiet moves,
   magenta for captures), last-move and king-in-check highlighting
 - Move list panel in standard algebraic notation (SAN), updated live
@@ -87,7 +93,8 @@ On launch, pick a mode:
 
 | Key | Action |
 |-----|--------|
-| `←` `→` `↑` `↓` | Move the cursor (underlined square) |
+| `←` `→` `↑` `↓` | Move the cursor (white block) |
+| Mouse click | Click your piece, then its destination square (terminal with mouse reporting) |
 | `Enter` | Select a piece / move to a marked square, or submit a typed move |
 | `a`–`h`, `1`–`8` | Type a move (e.g. `e2e4`) |
 | `Backspace` | Delete last character |
@@ -95,6 +102,7 @@ On launch, pick a mode:
 | `u` / `U` | Undo / redo |
 | `l` | Load a FEN position |
 | `p` / `F` | Show PGN / FEN (`c` copies; selection stays clean — no border) |
+| `A` | Analyse the game (Stockfish review) |
 | `?` or `F1` | Help overlay |
 | `r` | Restart game |
 | `s` | Resign (back to mode menu) |
@@ -102,7 +110,7 @@ On launch, pick a mode:
 
 ## How to play
 
-**Cursor mode:** arrow keys move the cursor (underlined). Press `Enter` on one
+**Cursor mode:** arrow keys move the cursor (white block). Press `Enter` on one
 of your pieces to select it — legal destinations light up (`•` for quiet moves,
 magenta for captures) — then move the cursor to a destination and press `Enter`.
 
@@ -188,6 +196,28 @@ gateway marks free (`:free` suffix or `isFree` flag) are listed.
   reject forced choices still work. Whatever comes back is re-validated
   against the legal-move list; one corrective retry, then the game pauses
   with a status hint. The model id lands in the PGN's Black tag.
+
+### Game analysis (key `A`)
+
+Press `A` on a finished game (any mode) or mid-game in Pass & Play. The
+bundled Stockfish searches the positions around every ply (depth 10, 1.2 s
+cap each — a full-game review takes roughly half a minute on a phone) and
+grades the game Chess.com-style:
+
+- **Verdicts** per move: ★ Best, ! Excellent, ✓ Good, ?! Inaccuracy,
+  ? Mistake, ?? Blunder — the engine's top move is never judged down.
+- **Accuracy % and ACPL** per player, opening/middlegame/endgame accuracy
+  splits, and an eval glyph strip (`▁▂▃▄▅▆▇█`) of the whole game.
+- **"best …" hints** on every Inaccuracy-or-worse move.
+- **Board preview** beside the move list: the position after the selected
+  move. Arrows/j/k move the selection and the board follows.
+
+The formulas are the published ones: lichess's win% logistic and accuracy
+curve, chess.com Classification V2 expected-points bands, and lila's mate
+rules (mate created/lost graded on your own eval; a reshaped mate is not
+flagged). Brilliant/Great/Book are rating-dependent or unpublished — they
+are deliberately left out. Scroll with arrows/j/k/PgUp/PgDn (the board
+preview follows the selection); `Esc` closes.
 
 ### Engine licensing
 

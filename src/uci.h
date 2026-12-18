@@ -147,6 +147,21 @@ inline std::string findStockfish() {
     return "";
 }
 
+// One analysis search's output. UCI scores are SIDE-TO-MOVE RELATIVE (spec:
+// "the score from the engine's point of view") — cp favors the side to move
+// when positive; mate N means the side to move mates in N, -N means it gets
+// mated in N, and mate 0 with an empty bestmove means the side to move is
+// checkmated NOW. The caller records whose turn the position had and
+// analysis.h normalizes to White.
+struct AnalyseResult {
+    std::string bestmove;  // empty for a terminal position
+    bool haveScore = false;
+    bool isMate = false;
+    int cp = 0;
+    int mate = 0;
+    int depth = 0;  // deepest depth whose score we kept
+};
+
 // Persistent engine process: fork + two pipes + exec, UCI handshake on
 // start, one position+search per think(). RAII: the destructor stops the
 // engine, and a killed parent closes the pipes so the engine sees EOF and
@@ -216,7 +231,7 @@ public:
 
     // position fen <fen> + go movetime <ms>; on success out holds the best
     // move token ("e2e4" / "e7e8q"). False on "(none)" (no legal moves),
-    // timeout, or engine death — the caller then falls back to minimax.
+    // timeout, or engine death — the caller then pauses with a status hint.
     bool think(const std::string& fen, int movetimeMs, std::string& out) {
         if (!running()) return false;
         if (!send("position fen " + fen)) return fail();
@@ -235,6 +250,66 @@ public:
             if (mv.empty() || mv == "(none)") return fail();
             out = mv;
             return true;
+        }
+    }
+
+    // Analysis search: position fen <fen> + go depth D movetime T (the
+    // engine stops at whichever limit hits first). Scores come from the
+    // deepest info line carrying one; bestmove ends the search — including
+    // "(none)", which is a VALID terminal position (mate/stalemate), not a
+    // failure. False on timeout or engine death only.
+    bool analyse(const std::string& fen, int depth, int movetimeMs,
+                 AnalyseResult& out) {
+        if (!running()) return false;
+        out = AnalyseResult{};
+        if (!send("position fen " + fen)) return fail();
+        if (!send("go depth " + std::to_string(depth) +
+                  " movetime " + std::to_string(movetimeMs)))
+            return fail();
+        auto end = std::chrono::steady_clock::now() +
+                   std::chrono::milliseconds(movetimeMs + kThinkSlackMs);
+        std::string line;
+        while (true) {
+            long long left = msUntil(end);
+            if (left <= 0) return fail();
+            if (!readLine(line, left)) return fail();
+            if (line.rfind("info ", 0) == 0) {
+                size_t dp = line.find("depth ");
+                const int d = (dp == std::string::npos) ? 0
+                                                         : std::atoi(line.c_str() + dp + 6);
+                size_t sc = line.find("score ");
+                if (sc == std::string::npos) continue;  // nodes/time/pv lines
+                if (d < out.depth) continue;             // shallower echo
+                if (d > out.depth) {
+                    out.depth = d;
+                    out.haveScore = false;
+                }
+                const size_t v = sc + 6;
+                if (line.compare(v, 2, "cp") == 0) {
+                    out.cp = std::atoi(line.c_str() + v + 3);
+                    out.mate = 0;
+                    out.isMate = false;
+                    out.haveScore = true;
+                } else if (line.compare(v, 4, "mate") == 0) {
+                    out.mate = std::atoi(line.c_str() + v + 5);
+                    out.cp = 0;
+                    out.isMate = true;
+                    out.haveScore = true;
+                }
+            } else if (line.rfind("bestmove", 0) == 0) {
+                size_t sp = line.find(' ', 9);
+                std::string mv = line.substr(
+                    9, sp == std::string::npos ? std::string::npos : sp - 9);
+                if (mv.empty()) return fail();
+                if (mv == "(none)") {
+                    // Terminal position (mate/stalemate): a valid result —
+                    // the score already parsed above tells the whole tale.
+                    out.bestmove.clear();
+                    return true;
+                }
+                out.bestmove = mv;
+                return true;
+            }
         }
     }
 

@@ -73,6 +73,7 @@ cat > "$TMPDIR/chess_test.cpp" << 'EOF'
 #include <sstream>
 #include <string>
 #include <vector>
+#include "analysis.h"
 #include "chess.h"
 #include "llm.h"
 #include "uci.h"
@@ -476,6 +477,97 @@ int main(int, char** argv) {
         }
     }
 
+    // --- Analysis core (pure math; published formulas pinned) -------------
+    {
+        using namespace plusachess::analysis;
+        // Win%: equal = 50, monotone, clamped at ±1000cp.
+        assert(std::abs(whiteWinPercent(Eval{0, 0, false, true}) - 50.0) < 1e-9);
+        assert(whiteWinPercent(Eval{200, 0, false, true}) > whiteWinPercent(Eval{100, 0, false, true}));
+        assert(whiteWinPercent(Eval{5000, 0, false, true}) <= 100.0);
+        assert(whiteWinPercent(Eval{-5000, 0, false, true}) >= 0.0);
+        // Mate scores are side-to-move relative (UCI spec); mate 0 with
+        // isMate = the side to move is checkmated NOW.
+        assert(whiteWinPercent(Eval{0, 3, true, true}) == 100.0);   // White mates in 3
+        assert(whiteWinPercent(Eval{0, -2, true, true}) == 0.0);    // White gets mated in 2
+        assert(whiteWinPercent(Eval{0, 3, true, false}) == 0.0);    // Black mates in 3
+        assert(whiteWinPercent(Eval{0, -2, true, false}) == 100.0); // Black gets mated in 2
+        assert(whiteWinPercent(Eval{0, 0, true, true}) == 0.0);     // White mated now
+        assert(whiteWinPercent(Eval{0, 0, true, false}) == 100.0);  // Black mated now
+        // Mover-relative flips.
+        assert(moverWinPercent(Eval{0, 3, true, true}, true) == 100.0);
+        assert(moverWinPercent(Eval{0, 3, true, false}, false) == 100.0);
+        assert(moverWinPercent(Eval{200, 0, false, true}, false) < 50.0);
+        // Expected points: mate = 1/0, even = 0.5.
+        assert(expectedPoints(Eval{0, 0, true, true}, true) == 0.0);
+        assert(expectedPoints(Eval{0, 0, true, false}, true) == 1.0);
+        assert(expectedPoints(Eval{0, 4, true, true}, true) == 1.0);
+        assert(std::abs(expectedPoints(Eval{0, 0, false, true}, true) - 0.5) < 1e-9);
+        // Accuracy: no drop = 100, monotone in the drop, clamped to 0-100.
+        assert(std::abs(moveAccuracy(50.0, 50.0) - 100.0) < 0.01);
+        assert(moveAccuracy(80.0, 60.0) < moveAccuracy(80.0, 70.0));
+        assert(moveAccuracy(100.0, 0.0) <= 100.0);
+        assert(moveAccuracy(10.0, 90.0) >= 0.0);
+        // Classification: the engine's best is never judged; EP-loss bands.
+        const Eval evW{0, 0, false, true}, evB{0, 0, false, false};
+        assert(classifyMove(true, 0.5, evW, evB) == Verdict::Best);
+        assert(classifyMove(false, 0.01, evW, evB) == Verdict::Excellent);
+        assert(classifyMove(false, 0.03, evW, evB) == Verdict::Good);
+        assert(classifyMove(false, 0.07, evW, evB) == Verdict::Inaccuracy);
+        assert(classifyMove(false, 0.15, evW, evB) == Verdict::Mistake);
+        assert(classifyMove(false, 0.30, evW, evB) == Verdict::Blunder);
+        // Zero/negative EP loss on a NON-top move is search noise: Excellent,
+        // ★ stays reserved for the engine's actual choice.
+        assert(classifyMove(false, -0.01, evW, evB) == Verdict::Excellent);
+        assert(classifyMove(true, -0.5, evW, evB) == Verdict::Best);
+        // Mate created against the mover (after: stm is the opponent and
+        // mates — raw mate > 0): bands on the mover's own pre-move eval.
+        assert(classifyMove(false, 0.0, Eval{-1200, 0, false, true}, Eval{0, 2, true, false}) == Verdict::Inaccuracy);
+        assert(classifyMove(false, 0.0, Eval{-800, 0, false, true}, Eval{0, 2, true, false}) == Verdict::Mistake);
+        assert(classifyMove(false, 0.0, Eval{20, 0, false, true}, Eval{0, 2, true, false}) == Verdict::Blunder);
+        // Own mate thrown away (evaporated): bands on the mover's post eval
+        // (after's stm is the opponent, so own = -after.cp).
+        assert(classifyMove(false, 0.0, Eval{0, 4, true, true}, Eval{-1200, 0, false, false}) == Verdict::Inaccuracy);
+        assert(classifyMove(false, 0.0, Eval{0, 4, true, true}, Eval{-800, 0, false, false}) == Verdict::Mistake);
+        assert(classifyMove(false, 0.0, Eval{0, 4, true, true}, Eval{-50, 0, false, false}) == Verdict::Blunder);
+        // Own mate realized differently: unflagged -> Good.
+        assert(classifyMove(false, 0.0, Eval{0, 4, true, true}, Eval{0, -2, true, false}) == Verdict::Good);
+        // Helpers.
+        Move um;
+        um.from = Square{6, 4};
+        um.to = Square{4, 4};
+        assert(uciString(um) == "e2e4");
+        um.from = Square{1, 4};
+        um.promotion = PieceType::Queen;
+        um.to = Square{0, 4};
+        assert(uciString(um) == "e7e8q");
+        assert(evalToCp(Eval{50, 0, false, true}) == 50);
+        assert(evalToCp(Eval{0, 3, true, true}) == 9970);
+        assert(evalToCp(Eval{0, -3, true, true}) == -9970);
+        assert(evalToCp(Eval{0, 3, true, false}) == -9970);  // Black mates in 3
+        assert(evalToCp(Eval{0, 0, true, true}) == -10000);  // White mated now
+        assert(evalToCp(Eval{0, 0, true, false}) == 10000);
+        assert(winGlyph(0.0) == " ");
+        assert(winGlyph(50.0) == "▄");
+        assert(winGlyph(100.0) == "█");
+        assert(phaseOfFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1") == 1);
+        assert(phaseOfFen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 15") == 2);
+        assert(phaseOfFen("4k3/8/8/8/8/8/8/4K3 w - - 1 40") == 3);
+        // summarize aggregates per player and phase.
+        std::vector<Ply> ps = {
+            {"e4", "", Verdict::Best, 100.0, 0, 55.0, 55.0, true, 1, "+0.3", "1. "},
+            {"e5", "", Verdict::Excellent, 95.0, 10, 45.0, 45.0, false, 1, "+0.2", "1... "},
+            {"Nf3", "", Verdict::Blunder, 20.0, 300, 55.0, 25.0, true, 1, "+0.1", "2. "},
+        };
+        const Summary s = summarize(ps);
+        assert(s.white.plies == 2 && s.black.plies == 1);
+        assert(s.white.blunder == 1);
+        assert(s.black.excellent == 1);
+        assert(std::abs(s.white.accuracy() - 60.0) < 0.01);
+        assert(s.white.acpl() == 150.0);
+        assert(s.openW.plies == 2 && s.openB.plies == 1);
+        assert(s.midW.plies == 0 && s.midW.accuracy() < 0.0);
+    }
+
     std::cout << "chess module OK\n";
     return 0;
 }
@@ -539,6 +631,23 @@ int main() {
     // The engine keeps state across moves; the next search validates too.
     assert(sf.think(b.fullFen(), 200, mv));
     assert(matchUciMove(mv, b.legalMoves(), m));
+    // Analysis search: start position, shallow — best move + a score.
+    AnalyseResult ar;
+    assert(sf.analyse("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 6, 2000, ar));
+    assert(!ar.bestmove.empty());
+    assert(ar.haveScore);
+    assert(ar.depth >= 1);
+    // Terminal position: mate now → valid result, no bestmove, mate 0.
+    AnalyseResult tr;
+    assert(sf.analyse("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 0 3", 4, 1000, tr));
+    assert(tr.bestmove.empty());
+    assert(tr.isMate && tr.mate == 0);
+    // Score perspective: White up a queen, Black to move → the side-to-move
+    // relative cp must read clearly negative (KQvK at this depth sits around
+    // -450..-550; a White-relative reading would be positive).
+    AnalyseResult pr;
+    assert(sf.analyse("4k3/8/8/8/8/8/8/4K1Q1 b - - 0 1", 6, 2000, pr));
+    assert(pr.haveScore && !pr.isMate && pr.cp < -300);
     sf.stop();
     assert(!sf.running());
     std::cout << "uci bridge OK\n";

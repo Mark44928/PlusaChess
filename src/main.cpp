@@ -3,6 +3,9 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -12,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "analysis.h"
 #include "chess.h"
 #include "llm.h"
 #include "uci.h"
@@ -39,9 +43,39 @@ std::string glyph(Piece p) {
 
 Side squareColor(int r, int c) { return ((r + c) % 2 == 0) ? Side::White : Side::Black; }
 
+constexpr int CELL_W = 5;  // one board cell's rendered width; wide cells so mouse clicks are easy to land
+
+// Map a click to a board square. Inside the framed board: 1 border column,
+// 2 rank-label columns, then CELL_W-wide cells; rows: border, file labels,
+// then rank 8. False when the click is outside the 8x8 cell area. Click
+// coordinates are 1-based: this FTXUI's ParseMouse stores the raw SGR
+// values, so x-1/y-1 normalize them onto the 0-based layout Box.
+bool mouseToSquare(const Box& box, int x, int y, Square& out) {
+    const int dx = x - 1 - box.x_min - 3;
+    const int dy = y - 1 - box.y_min - 2;
+    if (dx < 0 || dy < 0) return false;
+    const int col = dx / CELL_W;
+    if (col > 7 || dy > 7) return false;
+    out = Square{dy, col};
+    return true;
+}
+
+// Spinner frames for busy statuses (braille dots; the board glyphs already
+// prove the font coverage on Termux).
+std::string spinGlyph(int frame) {
+    static const char* const kSpin[] = {"⠋", "⠙", "⠹", "⠸", "⠼",
+                                        "⠴", "⠦", "⠧", "⠇", "⠏"};
+    return kSpin[frame % 10];
+}
+
 // Per-move search budget for the Stockfish bridge: caps the UI stall and
 // battery drain on phones. Raise for a stronger (slower) engine.
 constexpr int kSfMoveTimeMs = 600;
+
+// Analysis search budget (key A): depth cap plus a per-position movetime
+// cap, so a full-game review bounds its own wall time on slow devices.
+constexpr int kAnalysisDepth = 10;
+constexpr int kAnalysisPlyMs = 1200;
 
 std::string sideName(Side s) { return s == Side::White ? "White" : "Black"; }
 
@@ -83,22 +117,25 @@ Elements textLines(const std::string& s) {
 }
 
 const char* const kHelpText =
-    "Move a piece (either method)\n"
-    "  Arrows       move the cursor (underlined square)\n"
+    "Move a piece (any way you like)\n"
+    "  Arrows       move the cursor (white block)\n"
     "  Enter        select a piece, then Enter on a marked square\n"
+    "  Click        click your piece, then its destination square\n"
     "  a-h, 1-8     type a move like e2e4, Enter submits it\n"
     "  Backspace    edit the typed move          Esc  clear/cancel\n"
     "\n"
     "Game\n"
     "  u / U        undo / redo\n"
     "  l            load a FEN position\n"
-    "  p / F        show PGN / FEN (copy via terminal selection)\n"
+    "  p / F        show PGN / FEN (c copies; selection stays clean)\n"
+    "  A            analyse the game (Stockfish review)\n"
     "  r            restart game\n"
     "  s            resign (back to mode menu)\n"
     "  q            quit\n"
     "  ? or F1      this help\n"
     "\n"
     "Board colors\n"
+    "  White block  keyboard cursor square\n"
     "  Yellow       selected piece\n"
     "  Cyan dot     legal destination    Magenta  capture available\n"
     "  Green        last move            Red king   king in check\n";
@@ -154,10 +191,12 @@ int main(int argc, char** argv) {
                 << "\n"
                 << "In game:\n"
                 << "  Arrows + Enter    cursor-driven moves (legal destinations highlighted)\n"
+                << "  Click             click a piece, then its destination square\n"
                 << "  a-h, 1-8 + Enter  type moves like e2e4\n"
                 << "  u / U             undo / redo\n"
                 << "  l                 load a FEN position\n"
                 << "  p / F             show PGN / FEN\n"
+                << "  A                 analyse the game (Stockfish review)\n"
                 << "  ? or F1           help     r restart   s resign   q quit\n";
             return 0;
         }
@@ -175,7 +214,7 @@ int main(int argc, char** argv) {
     auto screen = ScreenInteractive::Fullscreen();
 
     enum class Mode { PassAndPlay, VsAI, VsOnline };
-    enum class Overlay { None, Help, Pgn, Fen, LoadFen, ModelPick };
+    enum class Overlay { None, Help, Pgn, Fen, LoadFen, ModelPick, Analysis };
     Mode mode = Mode::PassAndPlay;
     Overlay overlay = Overlay::None;
     std::string fenBuf;  // FEN being typed/pasted in the Load-FEN overlay
@@ -200,6 +239,7 @@ int main(int argc, char** argv) {
     Square cursor{6, 4};  // starts on e2
     Square selected{-1, -1};
     std::vector<Square> legalTargets;  // destinations for the selected piece
+    Box boardBox;  // rendered board rect (mouse hit-testing); set every frame
     bool gameOver = false;
     std::string resultStr;
     std::string resultTag = "*";
@@ -223,19 +263,49 @@ int main(int argc, char** argv) {
     struct AIState {
         std::mutex mtx;
         bool loopOpen = true;
+        std::atomic<bool> busy{false};  // a worker or deferred think is in flight
         bool done = false;
-        int phase = 0;  // 1 = LLM reply, 2 = model fetch
+        int phase = 0;  // 1 = LLM reply, 2 = model fetch, 3 = game analysis
         std::string text;
         std::string err;
         std::vector<llm::Model> models;
+        std::string progress;              // analysis status ticks
+        std::vector<analysis::Ply> plies;  // analysis result payload
+        std::vector<std::string> fens;     // fens[i] = position before move i
+        analysis::Summary summary;
+        std::string spark;
     };
     auto ai = std::make_shared<AIState>();
-    bool aiBusy = false;   // a worker is in flight; gates racing keys
-    int llmAttempt = 0;    // corrective-retry counter (max two attempts)
+    int spinFrame = 0;       // heartbeat frame for the busy spinner
+    bool pendingAi = false;  // VsAI think deferred one frame so its status renders
+    int llmAttempt = 0;      // corrective-retry counter (max two attempts)
+
+    // 300 ms heartbeat: posts Custom events while the busy flag is up so the
+    // spinner animates instead of the status line sitting still. Exits itself
+    // when the flag clears or the loop closes (loopOpen protocol).
+    auto startHeartbeat = [&]() {
+        std::thread([ai, screenPtr = &screen] {
+            while (true) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                std::lock_guard<std::mutex> lk(ai->mtx);
+                if (!ai->loopOpen || !ai->busy.load()) return;
+                screenPtr->PostEvent(Event::Custom);
+            }
+        }).detach();
+    };
     std::string copyHint;  // result line shown inside the PGN/FEN overlays
+    // Game-analysis overlay state (key A): the worker fills these, the
+    // overlay renders them; selection/scroll mirror the ModelPick pattern.
+    std::vector<analysis::Ply> analysisPlies;
+    std::vector<std::string> analysisFens;  // position before each analysed move
+    analysis::Summary analysisSummary;
+    std::string analysisSpark;
+    int analysisSel = 0;
+    int analysisScroll = 0;
 
     auto launchLLM = [&](const std::string& sys, const std::string& usr) {
-        aiBusy = true;
+        ai->busy = true;
+        startHeartbeat();
         statusMsg = pickedModel + " is thinking...";
         moveError = false;
         std::thread([ai, screenPtr = &screen, curlExe, pickedModel, sys, usr] {
@@ -252,7 +322,8 @@ int main(int argc, char** argv) {
     };
 
     auto launchFetch = [&]() {
-        aiBusy = true;
+        ai->busy = true;
+        startHeartbeat();
         statusMsg = "Fetching free models from the Kilo gateway...";
         moveError = false;
         std::thread([ai, screenPtr = &screen, curlExe] {
@@ -264,6 +335,115 @@ int main(int argc, char** argv) {
             ai->phase = 2;
             ai->models = ok ? std::move(models) : std::vector<llm::Model>{};
             ai->err = ok ? std::string() : err;
+            if (ai->loopOpen) screenPtr->PostEvent(Event::Custom);
+        }).detach();
+    };
+
+    // Launch the game-analysis worker. Captures every position FEN by value
+    // (history[i].board = the position after i moves) plus the SANs and the
+    // first mover; the worker runs its OWN Stockfish instance over private
+    // board copies and never touches the live game. Progress ticks keep the
+    // status line alive; ai->busy gates the racing keys meanwhile.
+    auto launchAnalysis = [&]() {
+        std::vector<std::string> fens;
+        fens.reserve(history.size());
+        for (const auto& s : history) fens.push_back(s.board.fullFen());
+        const bool firstWhite =
+            history.empty() || history[0].board.sideToMove() == Side::White;
+        const int firstNum = history.empty() ? 1 : history[0].board.fullmoveNumber();
+        std::vector<std::string> moveSans = sans;
+        ai->busy = true;
+        ai->phase = 3;  // set at launch: progress ticks are routed by phase
+        startHeartbeat();
+        statusMsg = "Analyzing the game...";
+        moveError = false;
+        std::thread([ai, screenPtr = &screen, stockfishExe, fens, moveSans, firstWhite, firstNum] {
+            std::vector<analysis::Ply> plies;
+            std::string spark, err;
+            int moveNum = firstNum;  // PGN numbering: advances after Black
+            Stockfish eng;  // the worker's own engine instance
+            if (!eng.start(stockfishExe)) {
+                err = "Stockfish failed to start - run 'make engine'";
+            } else {
+                for (size_t i = 0;
+                     i < moveSans.size() && i + 1 < fens.size(); ++i) {
+                    const bool moverWhite = (static_cast<int>(i) % 2 == 0) == firstWhite;
+                    AnalyseResult before, after;
+                    if (!eng.analyse(fens[i], kAnalysisDepth, kAnalysisPlyMs, before) ||
+                        !eng.analyse(fens[i + 1], kAnalysisDepth, kAnalysisPlyMs, after)) {
+                        err = "engine stalled at move " + std::to_string(i / 2 + 1);
+                        break;
+                    }
+                    analysis::Ply p;
+                    p.san = moveSans[i];
+                    p.moverWhite = moverWhite;
+                    p.phase = analysis::phaseOfFen(fens[i]);
+                    p.label = moverWhite ? std::to_string(moveNum) + ". "
+                                         : std::to_string(moveNum) + "... ";
+                    if (!moverWhite) ++moveNum;
+                    // Best-move SAN through a private board copy.
+                    ChessBoard lb;
+                    Move bm{{-1, -1}, {-1, -1}};
+                    if (lb.setFen(fens[i]) &&
+                        matchUciMove(before.bestmove, lb.legalMoves(), bm))
+                        p.bestSan = lb.moveToSan(bm);
+                    const bool playedBest = !p.bestSan.empty() && p.bestSan == p.san;
+                    // UCI scores are SIDE-TO-MOVE relative; record whose
+                    // turn each searched position had and let analysis.h
+                    // normalize. before's stm is the mover, after's the
+                    // opponent.
+                    analysis::Eval evB, evA;
+                    evB.cp = before.cp;
+                    evB.mate = before.mate;
+                    evB.isMate = before.isMate;
+                    evB.stmIsWhite = moverWhite;
+                    evA.cp = after.cp;
+                    evA.mate = after.mate;
+                    evA.isMate = after.isMate;
+                    evA.stmIsWhite = !moverWhite;
+                    const double epLoss = analysis::expectedPoints(evB, moverWhite) -
+                                          analysis::expectedPoints(evA, moverWhite);
+                    p.winBefore = analysis::moverWinPercent(evB, moverWhite);
+                    p.winAfter = analysis::moverWinPercent(evA, moverWhite);
+                    p.accuracy = analysis::moveAccuracy(p.winBefore, p.winAfter);
+                    const int wB = analysis::evalToCp(evB);  // White-relative
+                    const int wA = analysis::evalToCp(evA);
+                    const int rawLoss = moverWhite ? wB - wA : wA - wB;
+                    // An incomplete search can "improve" the eval after the
+                    // move; ACPL is a loss average, so floor it at zero.
+                    p.lossCp = rawLoss > 0 ? rawLoss : 0;
+                    p.verdict = analysis::classifyMove(playedBest, epLoss, evB, evA);
+                    // Display eval: White-relative, pawn or mate form.
+                    if (evA.isMate && evA.mate == 0) {
+                        p.evalStr = evA.stmIsWhite ? "-#" : "+#";
+                    } else if (evA.isMate) {
+                        const int wm = analysis::whiteMate(evA);
+                        p.evalStr = wm > 0 ? "M+" + std::to_string(wm)
+                                           : "M-" + std::to_string(-wm);
+                    } else {
+                        char buf[16];
+                        std::snprintf(buf, sizeof buf, "%+.1f", evA.cp / 100.0);
+                        p.evalStr = buf;
+                    }
+                    plies.push_back(p);
+                    spark += analysis::winGlyph(analysis::whiteWinPercent(evA));
+                    // Tick after every ply: a long review can run for minutes
+                    // and the counter must keep moving.
+                    std::lock_guard<std::mutex> plk(ai->mtx);
+                    ai->progress = "Analyzing move " + std::to_string(i / 2 + 1) +
+                                   "/" + std::to_string(moveSans.size()) + "...";
+                    if (ai->loopOpen) screenPtr->PostEvent(Event::Custom);
+                }
+            }
+            analysis::Summary summary = analysis::summarize(plies);
+            std::lock_guard<std::mutex> lk(ai->mtx);
+            ai->done = true;
+            ai->phase = 3;
+            ai->plies = std::move(plies);
+            ai->fens = std::move(fens);
+            ai->summary = summary;
+            ai->spark = std::move(spark);
+            ai->err = std::move(err);
             if (ai->loopOpen) screenPtr->PostEvent(Event::Custom);
         }).detach();
     };
@@ -404,27 +584,41 @@ int main(int argc, char** argv) {
         histPos = history.size() - 1;
     };
 
+    // The synchronous Stockfish reply, run from the Custom handler one loop
+    // iteration after maybeAI deferred it (see maybeAI).
+    auto runVsAiMove = [&]() {
+        std::string uci;
+        Move m{{-1, -1}, {-1, -1}};
+        // Engine output is untrusted: matchUciMove re-validates the bestmove
+        // against the legal moves before anything commits.
+        if (engine.think(board.fullFen(), kSfMoveTimeMs, uci) &&
+            matchUciMove(uci, board.legalMoves(), m) && m.from.row >= 0) {
+            commitMove(m);
+            return;
+        }
+        // Engine missing, dead, or wedged: the game pauses here rather than
+        // inventing a move. r / u / s / q still respond.
+        statusMsg = "Stockfish unavailable - [r] restart, [u] undo, [q] quit.";
+        moveError = true;
+    };
+
     auto maybeAI = [&]() {
         if (gameOver) return;
         if (mode == Mode::VsAI) {
             if (board.sideToMove() != Side::Black) return;
-            std::string uci;
-            Move m{{-1, -1}, {-1, -1}};
-            // Engine output is untrusted: matchUciMove re-validates the bestmove
-            // against the legal moves before anything commits.
-            if (engine.think(board.fullFen(), kSfMoveTimeMs, uci) &&
-                matchUciMove(uci, board.legalMoves(), m) && m.from.row >= 0) {
-                commitMove(m);
-                return;
-            }
-            // Engine missing, dead, or wedged: the game pauses here rather than
-            // inventing a move. r / u / s / q still respond.
-            statusMsg = "Stockfish unavailable - [r] restart, [u] undo, [q] quit.";
-            moveError = true;
+            // Defer the blocking engine call one loop iteration: the
+            // "thinking" status renders first, so the board never freezes
+            // without feedback.
+            ai->busy = true;
+            pendingAi = true;
+            statusMsg = "Stockfish is thinking...";
+            moveError = false;
+            startHeartbeat();
+            screen.PostEvent(Event::Custom);
             return;
         }
         if (mode != Mode::VsOnline || board.sideToMove() != Side::Black) return;
-        if (aiBusy) return;  // a reply is already in flight
+        if (ai->busy) return;  // a reply is already in flight
         // Online AI: one keyless chat completion per move, on the worker
         // thread so the TUI keeps rendering a "thinking" status instead of
         // looking hung. The reply is prose we do not trust — the Custom
@@ -504,6 +698,126 @@ int main(int argc, char** argv) {
             return true;
         }
         return false;
+    };
+
+    // Enter or click on the cursor square: select, move, or deselect.
+    auto cursorAction = [&]() {
+        auto isOwnPiece = [&](Square sq) {
+            Piece p = board.at(sq);
+            return p.type != PieceType::Empty && p.color == board.sideToMove();
+        };
+        if (selected.row >= 0) {
+            if (cursor == selected) {  // deselect
+                selected = {-1, -1};
+                legalTargets.clear();
+                statusMsg = turnStatus();
+                moveError = false;
+                return true;
+            }
+            if (tryCursorMove()) return true;
+            if (isOwnPiece(cursor)) {
+                selectPiece(cursor);
+                return true;
+            }
+            statusMsg = "Not a legal move.";
+            moveError = true;
+            return true;
+        }
+        if (isOwnPiece(cursor)) {
+            selectPiece(cursor);
+            return true;
+        }
+        statusMsg = "Cursor on one of your pieces (" + sideName(board.sideToMove()) +
+                    " to move).";
+        moveError = false;
+        return true;
+    };
+
+    // Board rows: file/rank labels plus the 8 ranks. withUi adds the in-game
+    // layers (cursor block, selection, legal targets, last move, checked
+    // king); the analysis preview passes false for a plain position.
+    auto boardRows = [&](const ChessBoard& b, bool withUi) -> Elements {
+        Elements rows;
+        Elements topLabels;
+        topLabels.push_back(text(" ") | size(WIDTH, EQUAL, 2));
+        for (int c = 0; c < 8; ++c)
+            topLabels.push_back(
+                text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, CELL_W));
+        rows.push_back(hbox(std::move(topLabels)));
+
+        // King-in-check highlight target.
+        Side stm = b.sideToMove();
+        Square checkedKing{-1, -1};
+        if (withUi && b.isCheck(stm)) checkedKing = b.findKing(stm);
+
+        // Resolve one square's highlight layers into fg/bg variables. Applied
+        // once via color()/bgcolor(): FTXUI does not let a second (outer)
+        // style decorator override the base cell's color, so chained
+        // overrides silently lose. Layer order: last move, legal targets,
+        // selection, checked king, cursor block (wins).
+        auto squareStyle = [&](int r, int c, const Piece& p, Color& bg, Color& fg,
+                               bool& isBold, bool& isTarget) {
+            isTarget = false;
+            if (withUi)
+                for (auto& t : legalTargets)
+                    if (t.row == r && t.col == c) isTarget = true;
+            bg = squareColor(r, c) == Side::White ? Color::BlueLight : Color::Blue;
+            fg = (p.color == Side::White) ? Color::White : Color::Black;
+            isBold = false;
+            if (!withUi) return;
+            if (b.hasLastMove() &&
+                ((b.lastMove().from.row == r && b.lastMove().from.col == c) ||
+                 (b.lastMove().to.row == r && b.lastMove().to.col == c)))
+                bg = Color::GreenLight;
+            if (isTarget)
+                bg = (p.type != PieceType::Empty) ? Color::MagentaLight : Color::CyanLight;
+            if (selected.row == r && selected.col == c) bg = Color::YellowLight;
+            if (checkedKing.row == r && checkedKing.col == c) {
+                fg = Color::RedLight;
+                isBold = true;
+            }
+            if (cursor.row == r && cursor.col == c) {
+                bg = Color::White;
+                fg = Color::Black;
+                isBold = true;
+            }
+        };
+
+        for (int r = 0; r < 8; ++r) {
+            Elements cols;
+            cols.push_back(
+                text(std::string(1, char('1' + (7 - r)))) | center | size(WIDTH, EQUAL, 2));
+            for (int c = 0; c < 8; ++c) {
+                Square sq{r, c};
+                Piece p = b.at(sq);
+                // Pad the glyph with spaces to the cell width so the
+                // background color fills every column (size() padding uses
+                // the default bg, which showed up as vertical gaps).
+                // Derived from CELL_W so widening never drifts out of sync.
+                const std::string pad((CELL_W - 1) / 2, ' ');
+                std::string content = pad + glyph(p) + pad;
+
+                Color bg, fg;
+                bool isBold = false, isTarget = false;
+                squareStyle(r, c, p, bg, fg, isBold, isTarget);
+                if (isTarget && p.type == PieceType::Empty) content = pad + "•" + pad;
+
+                // Bold glyphs: the research-backed visibility boost — every
+                // terminal-chess reference (termchess, chesswav) bolds them.
+                Element cell = text(content) | color(fg) | bgcolor(bg) | bold |
+                               size(WIDTH, EQUAL, CELL_W);
+                cols.push_back(cell);
+            }
+            rows.push_back(hbox(std::move(cols)));
+        }
+        // Bottom labels: blank corner + file letters.
+        Elements bottomLabels;
+        bottomLabels.push_back(text(" ") | size(WIDTH, EQUAL, 2));
+        for (int c = 0; c < 8; ++c)
+            bottomLabels.push_back(
+                text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, CELL_W));
+        rows.push_back(hbox(std::move(bottomLabels)));
+        return rows;
     };
 
     auto buildPgnDoc = [&]() {
@@ -586,6 +900,89 @@ int main(int argc, char** argv) {
                                  " - Up/Down or j/k: move, "
                                  "Enter: play, Esc: back") | dim);
             body = vbox(std::move(lines));
+        } else if (overlay == Overlay::Analysis) {
+            auto phasePct = [](const analysis::PhaseStat& x) -> std::string {
+                return x.plies
+                           ? std::to_string(static_cast<int>(x.accuracy() + 0.5)) + "%"
+                           : std::string("-");
+            };
+            auto playerLine = [&](const std::string& who,
+                                  const analysis::PlayerSummary& ps,
+                                  const analysis::PhaseStat& o,
+                                  const analysis::PhaseStat& m,
+                                  const analysis::PhaseStat& e) {
+                std::ostringstream os;
+                os << who << "  " << static_cast<int>(ps.accuracy() + 0.5) << "% accuracy"
+                   << "  ACPL " << static_cast<int>(ps.acpl() + 0.5)
+                   << "   ?!" << ps.inaccuracy << "  ?" << ps.mistake
+                   << "  ??" << ps.blunder
+                   << "   O " << phasePct(o) << " M " << phasePct(m)
+                   << " E " << phasePct(e);
+                return text(os.str());
+            };
+            Elements lines;
+            lines.push_back(text("Game Analysis - Stockfish depth " +
+                                 std::to_string(kAnalysisDepth)) |
+                            bold | color(Color::YellowLight));
+            lines.push_back(text(gameOver
+                                     ? (resultStr.empty() ? std::string("Game over") : resultStr)
+                                     : std::string("Game in progress")) | dim);
+            lines.push_back(playerLine("White", analysisSummary.white,
+                                       analysisSummary.openW, analysisSummary.midW,
+                                       analysisSummary.endW));
+            lines.push_back(playerLine("Black", analysisSummary.black,
+                                       analysisSummary.openB, analysisSummary.midB,
+                                       analysisSummary.endB));
+            lines.push_back(text("Eval  " + analysisSpark) | color(Color::CyanLight));
+            lines.push_back(separator());
+            constexpr int kVisible = 13;
+            const int n = static_cast<int>(analysisPlies.size());
+            if (analysisSel < analysisScroll) analysisScroll = analysisSel;
+            if (analysisSel >= analysisScroll + kVisible)
+                analysisScroll = analysisSel - kVisible + 1;
+            Elements mrows;
+            for (int i = analysisScroll; i < n && i < analysisScroll + kVisible; ++i) {
+                const analysis::Ply& p = analysisPlies[i];
+                std::ostringstream os;
+                os << (i == analysisSel ? "> " : "  ") << p.label;
+                os << p.san << " " << analysis::verdictGlyph(p.verdict) << " " << p.evalStr;
+                if ((p.verdict == analysis::Verdict::Inaccuracy ||
+                     p.verdict == analysis::Verdict::Mistake ||
+                     p.verdict == analysis::Verdict::Blunder) &&
+                    !p.bestSan.empty() && p.bestSan != p.san)
+                    os << "  (best " << p.bestSan << ")";
+                Element row = text(os.str());
+                switch (p.verdict) {
+                    case analysis::Verdict::Blunder:
+                    case analysis::Verdict::Mistake:
+                        row = row | color(Color::RedLight);
+                        break;
+                    case analysis::Verdict::Inaccuracy:
+                        row = row | color(Color::YellowLight);
+                        break;
+                    case analysis::Verdict::Best:
+                    case analysis::Verdict::Excellent:
+                        row = row | color(Color::GreenLight);
+                        break;
+                    default:
+                        break;
+                }
+                mrows.push_back(i == analysisSel ? row | bold : row);
+            }
+            // Board preview: the position after the selected move.
+            Elements mid;
+            if (analysisSel + 1 < static_cast<int>(analysisFens.size())) {
+                ChessBoard pb;
+                if (pb.setFen(analysisFens[analysisSel + 1]))
+                    mid.push_back(vbox(boardRows(pb, false)) | border);
+            }
+            mid.push_back(vbox(std::move(mrows)));
+            lines.push_back(hbox(std::move(mid)));
+            lines.push_back(separator());
+            lines.push_back(text(std::to_string(n) +
+                                 " moves - Up/Down or j/k: board follows, "
+                                 "PgUp/PgDn, Esc: close") | dim);
+            body = vbox(std::move(lines));
         } else {  // LoadFen
             Elements lines;
             lines.push_back(text("Load FEN position") | bold | color(Color::YellowLight));
@@ -611,75 +1008,16 @@ int main(int argc, char** argv) {
     auto renderer = Renderer([&] {
         if (overlay != Overlay::None) return renderOverlay();
 
-        const int CELL_W = 3;
-        Elements rows;
-
-        // Top labels: blank corner + file letters aligned over cells.
-        Elements topLabels;
-        topLabels.push_back(text(" ") | size(WIDTH, EQUAL, 2));
-        for (int c = 0; c < 8; ++c)
-            topLabels.push_back(text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, CELL_W));
-        rows.push_back(hbox(std::move(topLabels)));
-
-        // King-in-check highlight target.
+        Elements rows = boardRows(board, true);
         Side stm = board.sideToMove();
-        Square checkedKing{-1, -1};
-        if (board.isCheck(stm)) checkedKing = board.findKing(stm);
-
-        for (int r = 0; r < 8; ++r) {
-            Elements cols;
-            cols.push_back(text(std::string(1, char('1' + (7 - r)))) | center | size(WIDTH, EQUAL, 2));
-            for (int c = 0; c < 8; ++c) {
-                Square sq{r, c};
-                Piece p = board.at(sq);
-                bool isLight = (squareColor(r, c) == Side::White);
-                // 16-color palette so squares render on any terminal (no truecolor
-                // fallback to default background, which looked like gaps).
-                Color bg = isLight ? Color::BlueLight : Color::Blue;
-
-                Color fg = (p.color == Side::White) ? Color::White : Color::Black;
-                // Pad the glyph with spaces to the cell width so the background
-                // color fills every column (size() padding uses the default bg,
-                // which showed up as vertical gaps between squares). Chess glyphs
-                // are one column wide, so " X " fills a width-3 cell.
-                std::string content = " " + glyph(p) + " ";
-
-                bool isTarget = false;
-                for (auto& t : legalTargets)
-                    if (t.row == r && t.col == c) isTarget = true;
-                bool isCapture = isTarget && p.type != PieceType::Empty;
-                if (isTarget && p.type == PieceType::Empty) content = " • ";
-
-                // Background layers: last move, then legal targets, then selection.
-                if (board.hasLastMove() &&
-                    ((board.lastMove().from.row == r && board.lastMove().from.col == c) ||
-                     (board.lastMove().to.row == r && board.lastMove().to.col == c)))
-                    bg = Color::GreenLight;
-                if (isTarget) bg = isCapture ? Color::MagentaLight : Color::CyanLight;
-                if (selected.row == r && selected.col == c) bg = Color::YellowLight;
-
-                Element cell = text(content) | color(fg) | bgcolor(bg) | size(WIDTH, EQUAL, CELL_W);
-                if (checkedKing.row == r && checkedKing.col == c)
-                    cell = cell | bold | color(Color::RedLight);
-                if (cursor.row == r && cursor.col == c)
-                    cell = cell | underlined;
-                cols.push_back(cell);
-            }
-            rows.push_back(hbox(std::move(cols)));
-        }
-
-        // Bottom labels: blank corner + file letters.
-        Elements bottomLabels;
-        bottomLabels.push_back(text(" ") | size(WIDTH, EQUAL, 2));
-        for (int c = 0; c < 8; ++c)
-            bottomLabels.push_back(text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, CELL_W));
-        rows.push_back(hbox(std::move(bottomLabels)));
 
         std::string modeStr = (mode == Mode::PassAndPlay)
             ? "Pass & Play"
             : (mode == Mode::VsAI) ? "vs Stockfish" : "vs Online AI";
 
-        Element boardEl = vbox(std::move(rows)) | border | center;
+        // reflect captures the final rendered rect (centering included) so
+        // mouse clicks can be mapped back to squares.
+        Element boardEl = vbox(std::move(rows)) | border | reflect(boardBox);
 
         // Move list panel (SAN), right of the board.
         Elements mlines;
@@ -724,26 +1062,35 @@ int main(int argc, char** argv) {
             }
         }
         // Width 18 keeps the longest realistic line ("100. Nxe5 Nxe5")
-        // unclipped; board (28) + panel (18) still fits 80 columns.
+        // unclipped; board (44) + panel (18) still fits 80 columns.
         Element panel = vbox(std::move(mlines)) | border | size(WIDTH, EQUAL, 18);
 
         Element mainRow = hbox({boardEl, panel}) | center;
 
         // Status bar.
         Element footer;
+        const std::string spin =
+            ai->busy.load() ? spinGlyph(spinFrame) + " " : std::string();
         if (showMenu) {
-            footer = text(statusMsg) | center | dim;
+            footer = text(spin + statusMsg) | center | dim;
+        } else if (gameOver && ai->busy.load()) {
+            // Analysis of a finished game: keep the progress visible instead
+            // of the static result line (it looked hung without this).
+            footer = text(spin + statusMsg) | center | color(Color::CyanLight) | bold;
         } else if (gameOver) {
-            footer = text(resultStr + "   [r] Rematch  [m] Menu  [u] Undo  [q] Quit") |
+            footer = text(resultStr + "   [r]ematch [m]enu [u]ndo [A]nalyse [q]uit") |
                      center | color(Color::RedLight) | bold;
         } else if (awaitingPromotion) {
             footer = text(statusMsg) | center | color(Color::YellowLight) | bold;
         } else {
             Element state;
-            if (moveError) state = text(statusMsg) | color(Color::RedLight) | bold;
-            else if (board.isCheck(stm)) state = text(statusMsg) | color(Color::YellowLight) | bold;
-            else state = text(statusMsg) | dim;
-            Element input = text(inputBuf + "_") | color(Color::CyanLight);
+            if (moveError) state = text(spin + statusMsg) | color(Color::RedLight) | bold;
+            else if (board.isCheck(stm)) state = text(spin + statusMsg) | color(Color::YellowLight) | bold;
+            else state = text(spin + statusMsg) | dim;
+            // Placeholder so cursor/click moves are discoverable without help.
+            Element input = inputBuf.empty()
+                                ? text(" arrows/click/e2e4_") | dim
+                                : text(inputBuf + "_") | color(Color::CyanLight);
             // Two-line footer so nothing clips at the classic 80 columns.
             Element statusLine = hbox({
                 text(" " + modeStr + " | Move " + std::to_string(board.fullmoveNumber()) + " | ") | dim,
@@ -751,7 +1098,7 @@ int main(int argc, char** argv) {
                 input,
             });
             Element hintLine =
-                text(" [?]help  [u/U]undo  [l]FEN  [p]/[F]PGN/FEN  [r]eset  [s]resign  [q]uit") |
+                text(" [?]help [u/U]undo [l]FEN [p]/[F]PGN/FEN [A]nalyse [r]eset [s]resign [q]uit") |
                 dim;
             footer = vbox({statusLine, hintLine});
         }
@@ -770,26 +1117,66 @@ int main(int argc, char** argv) {
     auto component = CatchEvent(renderer, [&](Event event) {
         // --- Async AI results land here; the main thread applies them ------
         if (event == Event::Custom) {
+            if (ai->busy.load()) ++spinFrame;
+            if (pendingAi) {  // deferred VsAI think; its status already rendered
+                pendingAi = false;
+                ai->busy = false;
+                runVsAiMove();
+                return true;
+            }
             bool done = false;
             int phase = 0;
-            std::string text, err;
+            std::string text, err, progress;
             std::vector<llm::Model> models;
+            std::vector<analysis::Ply> plies;
+            std::vector<std::string> fens;
+            analysis::Summary summary;
+            std::string spark;
             {
                 std::lock_guard<std::mutex> lk(ai->mtx);
+                progress = ai->progress;  // analysis ticks arrive without done
+                phase = ai->phase;        // ticks need it too, not just results
                 if (ai->done) {
                     done = true;
-                    phase = ai->phase;
                     text = ai->text;
                     err = ai->err;
                     models = ai->models;
+                    plies = ai->plies;
+                    fens = ai->fens;
+                    summary = ai->summary;
+                    spark = ai->spark;
                     ai->done = false;
                     ai->text.clear();
                     ai->err.clear();
                     ai->models.clear();
+                    ai->plies.clear();
+                    ai->fens.clear();
+                    ai->progress.clear();
+                    ai->spark.clear();
                 }
             }
+            if (phase == 3 && !done) {
+                // Analysis progress tick: keep the status line alive.
+                if (!progress.empty()) statusMsg = progress;
+                return true;
+            }
             if (!done) return true;
-            aiBusy = false;
+            ai->busy = false;
+            if (phase == 3) {
+                if (!err.empty()) {
+                    statusMsg = "Analysis failed: " + err;
+                    moveError = true;
+                    return true;
+                }
+                analysisPlies = std::move(plies);
+                analysisFens = std::move(fens);
+                analysisSummary = summary;
+                analysisSpark = spark;
+                analysisSel = 0;
+                analysisScroll = 0;
+                overlay = Overlay::Analysis;
+                return true;
+            }
             if (phase == 2) {
                 // Catalog fetch: cache the good list, or fall back to it.
                 if (!err.empty()) {
@@ -845,7 +1232,7 @@ int main(int argc, char** argv) {
         // While a worker is in flight, swallow the keys that would race its
         // pending result (board/mode/history changes). Viewing, typed moves
         // (turn-gated anyway) and q stay live.
-        if (aiBusy &&
+        if (ai->busy &&
             (event == Event::Character('r') || event == Event::Character('u') ||
              event == Event::Character('U') || event == Event::Character('l') ||
              event == Event::Character('s') || event == Event::Character('1') ||
@@ -948,6 +1335,32 @@ int main(int argc, char** argv) {
                 }
                 return true;  // swallow the rest while picking
             }
+            if (overlay == Overlay::Analysis) {
+                const int n = static_cast<int>(analysisPlies.size());
+                if (event == Event::ArrowUp || event == Event::Character('k')) {
+                    if (analysisSel > 0) --analysisSel;
+                    return true;
+                }
+                if (event == Event::ArrowDown || event == Event::Character('j')) {
+                    if (analysisSel + 1 < n) ++analysisSel;
+                    return true;
+                }
+                if (event == Event::PageUp) {
+                    analysisSel = analysisSel - 13 > 0 ? analysisSel - 13 : 0;
+                    return true;
+                }
+                if (event == Event::PageDown) {
+                    analysisSel = analysisSel + 13 < n - 1
+                                      ? analysisSel + 13
+                                      : (n > 0 ? n - 1 : 0);
+                    return true;
+                }
+                if (event == Event::Escape || event == Event::Return) {
+                    overlay = Overlay::None;
+                    return true;
+                }
+                return true;  // swallow the rest while reviewing
+            }
             if ((overlay == Overlay::Pgn || overlay == Overlay::Fen) &&
                 event == Event::Character('c')) {
                 copyHint = llm::exportText(
@@ -984,7 +1397,7 @@ int main(int argc, char** argv) {
                     moveError = true;
                     return true;
                 }
-                if (aiBusy) return true;  // a fetch or move is already in flight
+                if (ai->busy) return true;  // a fetch or move is already in flight
                 launchFetch();
                 return true;
             }
@@ -1022,6 +1435,21 @@ int main(int argc, char** argv) {
         }
         if (event == Event::Character('p')) { copyHint.clear(); overlay = Overlay::Pgn; return true; }
         if (event == Event::Character('F')) { copyHint.clear(); overlay = Overlay::Fen; return true; }
+        if (event == Event::Character('A')) {
+            if (ai->busy) return true;
+            if (sans.empty()) {
+                statusMsg = "No moves to analyse yet.";
+                moveError = true;
+                return true;
+            }
+            if (!gameOver && mode != Mode::PassAndPlay) {
+                statusMsg = "Analysis reviews a finished game - finish it first (resigning erases the game).";
+                moveError = true;
+                return true;
+            }
+            launchAnalysis();
+            return true;
+        }
         if (event == Event::Character('l')) { fenBuf.clear(); overlay = Overlay::LoadFen; return true; }
         if (event == Event::Character('u')) { undo(); return true; }
         if (event == Event::Character('U')) { redo(); return true; }
@@ -1045,6 +1473,21 @@ int main(int argc, char** argv) {
             showMenu = true;
             statusMsg = std::string("Game resigned. ") + kMenuMsg;
             return true;
+        }
+
+        // --- Mouse: a click lands the cursor on a square and acts on it -----
+        if (event.is_mouse()) {
+            const Mouse& m = event.mouse();
+            if (m.button == Mouse::Left && m.motion == Mouse::Pressed && !ai->busy) {
+                Square sq;
+                if (mouseToSquare(boardBox, m.x, m.y, sq)) {
+                    cursor = sq;
+                    inputBuf.clear();
+                    moveError = false;
+                    cursorAction();
+                }
+            }
+            return true;  // swallow mouse events during play
         }
 
         // --- Cursor movement (switches to cursor input, drops typed move) ---
@@ -1096,29 +1539,7 @@ int main(int argc, char** argv) {
                 }
                 return true;
             }
-            auto isOwnPiece = [&](Square sq) {
-                Piece p = board.at(sq);
-                return p.type != PieceType::Empty && p.color == board.sideToMove();
-            };
-            if (selected.row >= 0) {
-                if (cursor == selected) {  // deselect
-                    selected = {-1, -1};
-                    legalTargets.clear();
-                    statusMsg = turnStatus();
-                    moveError = false;
-                    return true;
-                }
-                if (tryCursorMove()) return true;
-                if (isOwnPiece(cursor)) { selectPiece(cursor); return true; }
-                statusMsg = "Not a legal move.";
-                moveError = true;
-                return true;
-            }
-            if (isOwnPiece(cursor)) { selectPiece(cursor); return true; }
-            statusMsg = "Cursor on one of your pieces (" +
-                        sideName(board.sideToMove()) + " to move).";
-            moveError = false;
-            return true;
+            return cursorAction();
         }
 
         // Backspace: Event::Backspace on most terminals, raw 127/8 on others.

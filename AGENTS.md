@@ -30,6 +30,7 @@ src/
   chess.cpp    — adapter over the vendored chess-library (rules authority)
   uci.h        — Stockfish UCI bridge (external opponent; header-only)
   llm.h        — keyless Kilo gateway client for the online-AI mode (header-only)
+  analysis.h   — pure analysis math for the game review (header-only)
   main.cpp     — FTXUI rendering, input handling, game loop
 third_party/
   ftxui.hpp    — FTXUI amalgamated header (v7.0.0)
@@ -117,5 +118,46 @@ Makefile
   PGN/FEN overlays render unbordered so terminal selection copies clean
   text; `c` exports via `llm::exportText` — clipboard through
   `termux-clipboard-set` when present, else a file in the cache dir.
+- Game analysis (`src/analysis.h`, key `A`): Chess.com-style review computed
+  by the bundled Stockfish via `Stockfish::analyse()` (go depth+movetime,
+  deepest info score kept). The worker captures FENs/SANs by value and runs
+  its OWN engine instance — the live board is never touched; the busy flag gates
+  the racing keys; progress ticks post Custom events like the LLM worker.
+  All math is pure (no board/engine/I/O) and pinned by the smoke suite:
+  lichess win% + accuracy formulas, chess.com V2 expected-points bands,
+  lila mate rules, best-move-never-judged. UCI scores are SIDE-TO-MOVE
+  relative (spec: "the engine's point of view"): the worker records whose
+  turn each searched position had and `analysis.h`'s `Eval` helpers
+  normalize to White — `mate 0` means the side to move is mated NOW and
+  `bestmove (none)` is a valid terminal result, never a failure. Brilliant/
+  Great/Book are rating-dependent or unpublished — deliberately absent.
+  Phases: opening ≤ 10 full moves, endgame ≥ 25 moves or non-pawn material
+  ≤ 13 points (documented approximation). The overlay's board preview replays
+  `AIState.fens` (position before each analysed move, handed to the main
+  thread like plies/summary): the preview shows the position AFTER the
+  selected move.
+- Every wait is visible: `AIState.busy` (atomic) drives a 300 ms heartbeat
+  thread that posts Custom events, so a braille spinner animates in the status
+  line while any worker runs, and the game-over footer shows the analysis
+  progress too (the static result line alone looked hung). Analysis progress
+  ticks after every ply. The VsAI engine call is synchronous: `maybeAI`
+  defers it one loop iteration (`pendingAi` + Custom) so "Stockfish is
+  thinking..." renders before the freeze; `runVsAiMove` runs it from the
+  Custom handler. Never call `engine.think` on the main thread without that
+  deferral.
 - Rendering and input in `main.cpp`.
+- Board geometry is shared by three places: the `CELL_W` constant,
+  `boardRows()`, and `mouseToSquare()` (hit-tests clicks against
+  `reflect(boardBox)`: 1 frame column, 2 rank-label columns, rows frame →
+  file labels → rank 8). Changing `CELL_W` or the label layout silently
+  breaks mouse input — keep all three in sync.
+- Pieces render as **bold Unicode glyphs** (filled symbols; white/black by
+  foreground color). Pixel-art attempts (quarter-block and braille
+  dot-matrix sprites) were built and rejected — they read as unrecognizable
+  chunks on Termux. Do not reintroduce sprite art without a fresh user
+  verdict.
+- Moves work three ways: mouse click (piece, then destination), cursor
+  (arrows + Enter, shared `cursorAction()` with the Enter key), or typed
+  (`e2e4`). FTXUI tracks the mouse by default; terminals without mouse
+  reporting simply never send events, so the keyboard paths stay primary.
 - Run `make check` before claiming done.
