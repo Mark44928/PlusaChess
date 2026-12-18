@@ -1,7 +1,7 @@
 # PlusaChess Makefile — For Termux and Linux
 # Portable: standard Linux defaults, Termux honored via $PREFIX / $TMPDIR
 CXX ?= clang++
-CXXFLAGS := -Wall -Wextra -O2 -std=c++17 -Ithird_party
+CXXFLAGS := -Wall -Wextra -O2 -std=c++17 -MMD -MP -Ithird_party
 LDFLAGS := -lpthread
 
 # Respect $TMPDIR when set; fall back to /tmp (Linux) — Termux sets $TMPDIR.
@@ -14,7 +14,10 @@ export PREFIX
 
 SRC := src/main.cpp src/chess.cpp third_party/ftxui.cpp
 OBJ := $(SRC:.cpp=.o)
+DEP := $(OBJ:.o=.d)
 BIN := plusachess
+
+-include $(DEP)
 
 .PHONY: all run check clean install engine
 
@@ -43,7 +46,7 @@ check: all
 	$(CXX) $(CXXFLAGS) -fsyntax-only src/main.cpp src/chess.cpp
 
 clean:
-	rm -f $(OBJ) $(BIN)
+	rm -f $(OBJ) $(DEP) $(BIN)
 
 install: all
 	install -d "$(PREFIX)/bin"
@@ -52,7 +55,7 @@ install: all
 	case "$$PREFIX" in */com.termux/*) a=1;; esac; \
 	case $$m in \
 	  aarch64|arm64) p=$$([ $$a = 1 ] && echo android-aarch64 || echo linux-aarch64);; \
-	  x86_64|amd64) p=linux-x86_64;; \
+	  x86_64|amd64) p=linux-x86-64;; \
 	  armv7l|armv8l) p=$$([ $$a = 1 ] && echo android-armv7l || echo "");; \
 	  *) p="";; \
 	esac; \
