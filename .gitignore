@@ -18,5 +18,6 @@ cmake-build-*/
 
 # OS
 .DS_Store
-Thumbs.db*.d
+Thumbs.db
+*.d
 *.d
