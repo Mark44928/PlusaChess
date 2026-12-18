@@ -15,25 +15,33 @@ opponent — Stockfish.
 
 ## Features
 
-- **Pass & Play** — two humans alternate on the same terminal
+- **Play on Person** — two humans alternate on the same terminal; `v` (or
+  Settings via `s` at the menu) flips the board so each player sees their
+  own pieces at the bottom
 - **vs Stockfish** — play the real engine over UCI, 600 ms a move. Rules come
   from the vendored perft-verified [chess-library](https://github.com/Disservin/chess-library)
   (MIT); the opponent is a real Stockfish binary, fetched with one command
   (`make engine`) — any `stockfish` on your `PATH` or `$PLUSACHESS_STOCKFISH`
-  takes precedence. Pass & Play works without any engine.
+  takes precedence. Play on Person works without any engine.
 - **vs online AI** — mode `[3]` lets a free LLM play Black through the
   keyless [Kilo gateway](https://kilo.ai/docs/gateway): pick any free model,
   no signup, no API key. Needs `curl` (200 requests/h anonymous cap). Model
   replies are untrusted prose — every move is re-validated against the
-  legal-move list before it touches the board.
+  legal-move list before it touches the board. The model's own words show
+  in the status line after each move.
+- **Blindfold** — mode `[4]` plays Stockfish with the board hidden: type
+  your moves, read the announcements, keep the position in your head. The
+  move list stays visible — the training-wheels level of blindfold chess.
 - **Game analysis** (`A`) — a Chess.com-style review computed by the bundled
   Stockfish: per-move verdicts (★ Best, ! Excellent, ✓ Good, ?! Inaccuracy,
   ? Mistake, ?? Blunder), accuracy % and ACPL per player, phase splits, an
-  eval glyph strip, a board preview that follows the move selection, and
-  "best was …" hints on the bad moves.
+  eval glyph strip, a board preview that follows the move selection,
+  "best was …" hints on the bad moves, and a one-line **engine summary**
+  (worst blunder + accuracy comparison) computed from the analysis — no
+  network needed.
 - Bold Unicode chess pieces on a colored board with file/rank coordinates
-- Three ways to move: mouse click, cursor-driven (arrows + Enter) or typed
-  algebraic (`e2e4`)
+- Two ways to move: **arrows + Enter** — the easy way, no typing — or
+  typed algebraic (`e2e4`)
 - Legal-move highlighting for the selected piece (dots for quiet moves,
   magenta for captures), last-move and king-in-check highlighting
 - Move list panel in standard algebraic notation (SAN), updated live
@@ -41,8 +49,9 @@ opponent — Stockfish.
 - **FEN import/export** (`l` loads a position, `F` shows the full six-field FEN)
 - **PGN export** (`p` shows a standards-formatted PGN with headers and result)
 - **Clean copying** — the PGN/FEN overlays carry no border, so terminal
-  selection copies plain text; `c` inside them copies directly (clipboard on
-  Termux with termux-api, otherwise a cache file)
+  selection copies plain text; `c` copies directly (clipboard on
+  Termux with termux-api, otherwise a cache file), closes the overlay and
+  shows the result
 - Check, checkmate, stalemate detection; game-over screen with rematch
 - Castling, en passant, and pawn promotion with piece choice (underpromotion)
 - Draws: insufficient material, threefold repetition, fifty-move rule (declared automatically)
@@ -84,35 +93,46 @@ precedence — see [Rules & Engine](#rules--engine).
 
 On launch, pick a mode:
 
-- `[1]` Pass & Play
+- `[1]` Play on Person
 - `[2]` vs Stockfish (you play White)
 - `[3]` Play with online AI (pick a free Kilo model)
+- `[4]` Blindfold (vs Stockfish, board hidden — type your moves)
+- `[s]` Settings (board theme with color previews, flip)
 - `[q]` Quit
+
+A random tip shows under the menu; `?` opens help from there too. The menu
+always shows the `[s] Settings` line, and the chosen board theme persists
+across sessions (`~/.config/plusachess/theme.txt`).
 
 ### Controls
 
 | Key | Action |
 |-----|--------|
 | `←` `→` `↑` `↓` | Move the cursor (white block) |
-| Mouse click | Click your piece, then its destination square (terminal with mouse reporting) |
 | `Enter` | Select a piece / move to a marked square, or submit a typed move |
 | `a`–`h`, `1`–`8` | Type a move (e.g. `e2e4`) |
+| `q` `r` `b` `n` | Promotion choice (prompted when a pawn reaches the last rank) |
 | `Backspace` | Delete last character |
 | `Esc` | Clear input / cancel selection |
 | `u` / `U` | Undo / redo |
 | `l` | Load a FEN position |
-| `p` / `F` | Show PGN / FEN (`c` copies; selection stays clean — no border) |
-| `A` | Analyse the game (Stockfish review) |
+| `p` / `F` | Show PGN / FEN (`c` copies & closes; selection stays clean — no border) |
+| `A` (or `a` on game over) | Analyse the game (Stockfish review) |
+| `j` / `k`, `PgUp` / `PgDn` | Browse the analysis / model-picker lists |
+| `m` | Back to the mode menu (on game over) |
 | `?` or `F1` | Help overlay |
 | `r` | Restart game |
-| `s` | Resign (back to mode menu) |
-| `q` | Quit |
+| `s` | Resign (in game); at the menu it opens Settings (theme previews, flip) |
+| `v` | Flip the board (Play on Person) |
+| `t` | Cycle board theme (Blue / Green / Purple / Wood / Ocean / Slate / Night) |
+| `q` | Quit (asks first if a game with moves is in progress) |
 
 ## How to play
 
-**Cursor mode:** arrow keys move the cursor (white block). Press `Enter` on one
-of your pieces to select it — legal destinations light up (`•` for quiet moves,
-magenta for captures) — then move the cursor to a destination and press `Enter`.
+**Cursor mode (the easy way):** arrow keys move the cursor (white block).
+Press `Enter` on one of your pieces to select it — legal destinations light
+up (`•` for quiet moves, magenta for captures) — then move the cursor to a
+destination and press `Enter`. No typing needed.
 
 **Typed mode:** type the origin and destination squares in algebraic notation
 and press Enter:
@@ -126,8 +146,8 @@ e1g1    — castle king-side (O-O)
 The board highlights:
 - **Yellow** — currently selected square
 - **Cyan `•`** — legal destination for the selected piece
-- **Magenta** — capture available for the selected piece
-- **Green** — last move origin/destination
+- **Capture tint** (theme color) — capture available for the selected piece
+- **Last-move tint** (theme color) — last move origin/destination
 - **Red king** — king is in check
 - **Underline** — cursor position
 
@@ -141,7 +161,9 @@ The board highlights:
   headers and SAN movetext. These two overlays render unbordered, so terminal
   selection copies plain text. Press `c` to copy directly: clipboard on
   Termux with termux-api, otherwise a file under `~/.cache/plusachess/`
-  (`last.pgn` / `last.fen`) whose path is shown in the overlay.
+  (`last.pgn` / `last.fen`). The overlay closes after copying and the
+  result shows in the status line - on the game-over screen, in the
+  GAME OVER banner.
 
 ## Rules & Engine
 
@@ -158,7 +180,7 @@ process (`src/uci.h`). It gets 600 ms per move (`kSfMoveTimeMs` in
 against the legal-move list before it touches the board, so a misbehaving
 engine cannot play an illegal move. If the engine is missing, fails to start,
 or dies mid-game, the game pauses with a status hint instead of inventing a
-move — Pass & Play and every rules feature never need it.
+move — Play on Person and every rules feature never need it.
 
 ### Getting Stockfish
 

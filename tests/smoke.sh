@@ -566,6 +566,22 @@ int main(int, char** argv) {
         assert(s.white.acpl() == 150.0);
         assert(s.openW.plies == 2 && s.openB.plies == 1);
         assert(s.midW.plies == 0 && s.midW.accuracy() < 0.0);
+        // coachLine: deterministic engine summary from the analysis data.
+        const std::string cl = coachLine(s, ps);
+        assert(cl.find("White blundered 2. Nf3") != std::string::npos);
+        assert(cl.find("60% vs 95% accuracy") != std::string::npos);
+        // Mistake (no blunder) wording + best-move hint.
+        std::vector<Ply> mist = {
+            {"g4", "Nc3", Verdict::Mistake, 30.0, 250, 55.0, 20.0, true, 1, "-1.0", "2. "},
+        };
+        const std::string ml = coachLine(summarize(mist), mist);
+        assert(ml.find("White erred 2. g4 (best Nc3)") != std::string::npos);
+        // Clean game: nothing below Good.
+        std::vector<Ply> clean = {
+            {"e4", "", Verdict::Best, 100.0, 0, 55.0, 55.0, true, 1, "+0.3", "1. "},
+            {"e5", "", Verdict::Excellent, 100.0, 0, 45.0, 45.0, false, 1, "+0.2", "1... "},
+        };
+        assert(coachLine(summarize(clean), clean) == "100% vs 100% accuracy - clean game");
     }
 
     std::cout << "chess module OK\n";

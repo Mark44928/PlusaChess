@@ -118,7 +118,15 @@ Makefile
   PGN/FEN overlays render unbordered so terminal selection copies clean
   text; `c` exports via `llm::exportText` — clipboard through
   `termux-clipboard-set` when present, else a file in the cache dir.
-- Game analysis (`src/analysis.h`, key `A`): Chess.com-style review computed
+  Copy closes the overlay at once and shows the result in the status
+  line (game over: inside the GAME OVER banner, since the status line
+  is hidden there). Gotcha: a lone ESC after the blocking `std::system`
+  clipboard call gets swallowed by FTXUI's escape parser (it pairs with
+  the next key as Alt+key and the 50 ms Timeout flush does not recover
+  it) - the copy flow must never depend on ESC.
+- Game analysis (`src/analysis.h`, keys `A` any time / `a` on game over
+  only — lowercase `a` must stay an a-file move character during play,
+  shared gating via `tryAnalyse()`): Chess.com-style review computed
   by the bundled Stockfish via `Stockfish::analyse()` (go depth+movetime,
   deepest info score kept). The worker captures FENs/SANs by value and runs
   its OWN engine instance — the live board is never touched; the busy flag gates
@@ -136,6 +144,45 @@ Makefile
   `AIState.fens` (position before each analysed move, handed to the main
   thread like plies/summary): the preview shows the position AFTER the
   selected move.
+- Menu & play round: mode `[1]` is "Play on Person" (the enum stays
+  `Mode::PassAndPlay`); `[4]` Blindfold = VsAI with `blind` set — the board
+  area renders a BLINDFOLD panel (move list + status carry the game),
+  arrows/Enter-on-cursor are disabled with a hint, and `postMoveStatus`
+  announces every move ("e5 played - White to move.").
+- Settings overlay (key `s` at the mode menu only): `t` cycles `themeAt()`
+  (each row previews the theme's six swatches: light/dark/last-move/capture,
+  rendered with `bgcolor`),
+  `v` toggles the flip (ungated at the menu - it is a display
+  preference; the in-game `v` stays P&P-only); Esc or any other key closes.
+  Resign is NOT in Settings - in an active game `s` resigns again (and is
+  busy-gated); `t`/`v` also stay as direct in-game shortcuts. The flip key
+  must never be an a-h/1-8 move character - `f` once stole the f-file and
+  broke every typed move like f2f3. The menu
+  footer always shows the `[s] Settings` line, and the chosen theme
+  persists across sessions in `~/.config/plusachess/theme.txt` (`saveTheme`
+  on every cycle, `loadTheme` at startup).
+- Quit guard: `q` mid-game (moves played, not game over) arms a
+  confirmation - a second `q` exits, any other key disarms; the menu and
+  game-over quit immediately. `confirmQuit` resets on every non-q event.
+- Flip: display rows/cols map through br/bc in `boardRows`, arrow directions
+  invert, and square colors are flip-invariant ((r+c)%2 survives a 180°
+  rotation).
+- `themeAt()` themes (Blue/Green/Purple/Wood/Ocean/Slate/Night): each theme
+  carries the two highlight colors that must never match its squares
+  (lastMove, capture); cursor white, check red, target cyan, select yellow
+  are universal. RGB themes downgrade through `Color::RGB` to 256/16 per
+  the terminal's detected support; the table is a function-local static
+  because that query is only safe at runtime. `squareStyle` reads
+  `themeIdx`.
+- The menu footer shows a random tip (`refreshTip` never repeats one) and
+  `?` opens help from the menu.
+- Analysis engine line: after `summarize`, the worker fills `AIState.coach`
+  from `analysis::coachLine(summary, plies)` - a deterministic one-liner
+  (worst blunder/erred move + accuracy comparison, clipped to 68 chars),
+  pinned by smoke tests. The earlier Kilo-gateway LLM coach was replaced:
+  the gateway proved too flaky, and no network call remains in analysis.
+- Online-AI moves show the model's own reply (first line, clipped to 58)
+  in the status line after the move commits.
 - Every wait is visible: `AIState.busy` (atomic) drives a 300 ms heartbeat
   thread that posts Custom events, so a braille spinner animates in the status
   line while any worker runs, and the game-over footer shows the analysis
@@ -146,18 +193,16 @@ Makefile
   Custom handler. Never call `engine.think` on the main thread without that
   deferral.
 - Rendering and input in `main.cpp`.
-- Board geometry is shared by three places: the `CELL_W` constant,
-  `boardRows()`, and `mouseToSquare()` (hit-tests clicks against
-  `reflect(boardBox)`: 1 frame column, 2 rank-label columns, rows frame →
-  file labels → rank 8). Changing `CELL_W` or the label layout silently
-  breaks mouse input — keep all three in sync.
+- Board geometry lives in two places: the `CELL_W` constant and
+  `boardRows()` (labels, cells, and padding all derive from it).
 - Pieces render as **bold Unicode glyphs** (filled symbols; white/black by
   foreground color). Pixel-art attempts (quarter-block and braille
   dot-matrix sprites) were built and rejected — they read as unrecognizable
   chunks on Termux. Do not reintroduce sprite art without a fresh user
   verdict.
-- Moves work three ways: mouse click (piece, then destination), cursor
-  (arrows + Enter, shared `cursorAction()` with the Enter key), or typed
-  (`e2e4`). FTXUI tracks the mouse by default; terminals without mouse
-  reporting simply never send events, so the keyboard paths stay primary.
+- Moves are keyboard-only by design: cursor (arrows + Enter, shared
+  `cursorAction()`) or typed (`e2e4`); the docs call arrows the easy way
+  to play. Mouse/touch input was removed at the user's request — the app
+  calls `screen.TrackMouse(false)`, so terminals keep normal mouse
+  behavior. Do not reintroduce click handling without a fresh verdict.
 - Run `make check` before claiming done.

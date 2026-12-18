@@ -21,6 +21,7 @@
 // the Eval helpers here normalize to White before any math.
 
 #include <cmath>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -270,6 +271,41 @@ struct Summary {
     PlayerSummary white, black;
     PhaseStat openW, midW, endW, openB, midB, endB;
 };
+
+// Deterministic one-line engine summary for the review overlay: the worst
+// blunder (else erred move), then the accuracy comparison. Pure data from
+// the analysis itself - no network, no model.
+inline std::string coachLine(const Summary& s, const std::vector<Ply>& plies) {
+    // Most severe loss: a blunder first (largest centipawn loss), else a
+    // mistake. Inaccuracies are too noisy for a one-liner.
+    int worst = -1;
+    Verdict worstV = Verdict::Good;
+    for (Verdict v : {Verdict::Blunder, Verdict::Mistake}) {
+        for (size_t i = 0; i < plies.size(); ++i) {
+            if (plies[i].verdict == v &&
+                (worst < 0 || plies[i].lossCp > plies[static_cast<size_t>(worst)].lossCp)) {
+                worst = static_cast<int>(i);
+                worstV = v;
+            }
+        }
+        if (worst >= 0) break;  // blunders outrank mistakes
+    }
+    std::ostringstream os;
+    if (worst >= 0) {
+        const Ply& p = plies[static_cast<size_t>(worst)];
+        os << (p.moverWhite ? "White " : "Black ")
+           << (worstV == Verdict::Blunder ? "blundered " : "erred ")
+           << p.label << p.san;
+        if (!p.bestSan.empty() && p.bestSan != p.san) os << " (best " << p.bestSan << ")";
+        os << "; ";
+    }
+    os << static_cast<int>(s.white.accuracy() + 0.5) << "% vs "
+       << static_cast<int>(s.black.accuracy() + 0.5) << "% accuracy";
+    if (worst < 0 && s.white.mistake == 0 && s.black.mistake == 0 &&
+        s.white.blunder == 0 && s.black.blunder == 0)
+        os << " - clean game";
+    return os.str();
+}
 
 // Aggregate analysed plies into per-player and per-phase summaries.
 // Phase: opening = first 10 full moves, endgame = move 25+ or sparse

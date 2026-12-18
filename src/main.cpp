@@ -6,10 +6,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -43,22 +46,7 @@ std::string glyph(Piece p) {
 
 Side squareColor(int r, int c) { return ((r + c) % 2 == 0) ? Side::White : Side::Black; }
 
-constexpr int CELL_W = 5;  // one board cell's rendered width; wide cells so mouse clicks are easy to land
-
-// Map a click to a board square. Inside the framed board: 1 border column,
-// 2 rank-label columns, then CELL_W-wide cells; rows: border, file labels,
-// then rank 8. False when the click is outside the 8x8 cell area. Click
-// coordinates are 1-based: this FTXUI's ParseMouse stores the raw SGR
-// values, so x-1/y-1 normalize them onto the 0-based layout Box.
-bool mouseToSquare(const Box& box, int x, int y, Square& out) {
-    const int dx = x - 1 - box.x_min - 3;
-    const int dy = y - 1 - box.y_min - 2;
-    if (dx < 0 || dy < 0) return false;
-    const int col = dx / CELL_W;
-    if (col > 7 || dy > 7) return false;
-    out = Square{dy, col};
-    return true;
-}
+constexpr int CELL_W = 5;  // one board cell's rendered width
 
 // Spinner frames for busy statuses (braille dots; the board glyphs already
 // prove the font coverage on Termux).
@@ -117,31 +105,100 @@ Elements textLines(const std::string& s) {
 }
 
 const char* const kHelpText =
-    "Move a piece (any way you like)\n"
-    "  Arrows       move the cursor (white block)\n"
-    "  Enter        select a piece, then Enter on a marked square\n"
-    "  Click        click your piece, then its destination square\n"
-    "  a-h, 1-8     type a move like e2e4, Enter submits it\n"
-    "  Backspace    edit the typed move          Esc  clear/cancel\n"
+    "Move a piece (arrows are the easy way)\n"
+    "  Arrows  cursor (white block)    Enter  select / move / submit\n"
+    "  a-h,1-8 type e2e4               Backspace edit   Esc clear\n"
+    "  Promotion: [q] Queen [r] Rook [b] Bishop [n] Knight\n"
     "\n"
     "Game\n"
-    "  u / U        undo / redo\n"
-    "  l            load a FEN position\n"
-    "  p / F        show PGN / FEN (c copies; selection stays clean)\n"
-    "  A            analyse the game (Stockfish review)\n"
-    "  r            restart game\n"
-    "  s            resign (back to mode menu)\n"
-    "  q            quit\n"
-    "  ? or F1      this help\n"
+    "  A analyse (a on game over)   u/U undo/redo   l FEN   p/F PGN/FEN (c copies)\n"
+    "  s resign (menu: s = Settings)   v flip   t theme   r restart\n"
+    "  m menu (game over)   q quit (asks mid-game)   ? or F1 this help\n"
+    "\n"
+    "Overlays: j/k up/down, PgUp/PgDn scroll, Esc closes (any key\n"
+    "closes help/PGN/FEN). Settings: t theme + v flip act, any key closes\n"
     "\n"
     "Board colors\n"
-    "  White block  keyboard cursor square\n"
-    "  Yellow       selected piece\n"
-    "  Cyan dot     legal destination    Magenta  capture available\n"
-    "  Green        last move            Red king   king in check\n";
+    "  White block cursor   Yellow selected   Cyan dot target\n"
+    "  Red king in check    last move / capture tints follow the theme\n";
 
 const char* const kMenuMsg =
-    "Select mode: [1] Pass & Play  [2] vs Stockfish  [3] Play with online AI  [q] Quit";
+    "Select mode: [1] Play on Person  [2] vs Stockfish  [3] Online AI  [4] Blindfold";
+
+// Randomized menu tips (kMenuMsg's second footer line).
+const char* const kTips[] = {
+    "Arrows + Enter are the easy way to move - no typing.",
+    "Press ? or F1 for help, anytime.",
+    "Undo with u, redo with U.",
+    "Press A after a game for a Chess.com-style review.",
+    "Press t to change the board theme.",
+    "Press v to flip the board in Play on Person.",
+    "Blindfold mode [4]: imagine the board, type your moves.",
+    "Type e2e4-style moves and press Enter.",
+    "The analysis board preview follows your selection.",
+    "Load any position with l; export PGN with p.",
+    "Press s at the menu for settings: board themes and flip.",
+};
+constexpr int kTipCount = 11;
+
+// Board themes: square pair plus the two highlight colors that must never
+// match the squares (cursor white and check red are universal).
+struct BoardTheme {
+    const char* name;
+    Color light, dark;
+    Color lastMove, capture;
+};
+// Board themes: square pair plus the two highlight colors that must never
+// match the squares (cursor white and check red are universal). Function-
+// local static on purpose: Color::RGB queries the terminal's color support,
+// which is only safe to do at runtime - and it downgrades to 256/16 there.
+constexpr int kThemeCount = 7;
+const BoardTheme& themeAt(int i) {
+    static const BoardTheme kThemes[kThemeCount] = {
+        {"Blue",   Color::BlueLight,    Color::Blue,    Color::GreenLight, Color::MagentaLight},
+        {"Green",  Color::GreenLight,   Color::Green,   Color::GrayLight,  Color::MagentaLight},
+        {"Purple", Color::MagentaLight, Color::Magenta, Color::GreenLight, Color::RedLight},
+        {"Wood",   Color::RGB(196, 164, 120), Color::RGB(144, 104, 72),
+         Color::GreenLight, Color::MagentaLight},
+        {"Ocean",  Color::RGB(120, 150, 175), Color::RGB(70, 95, 120),
+         Color::GrayLight, Color::RedLight},
+        {"Slate",  Color::RGB(130, 138, 148), Color::RGB(80, 86, 96),
+         Color::GreenLight, Color::MagentaLight},
+        {"Night",  Color::RGB(110, 100, 150), Color::RGB(65, 58, 95),
+         Color::GrayLight, Color::MagentaLight},
+    };
+    return kThemes[i % kThemeCount];
+}
+
+// The chosen theme persists across sessions in ~/.config/plusachess.
+std::string themePath() {
+    const char* home = std::getenv("HOME");
+    if (!home || !*home) return {};
+    return std::string(home) + "/.config/plusachess/theme.txt";
+}
+
+int loadTheme() {
+    const std::string p = themePath();
+    if (p.empty()) return 0;
+    FILE* f = std::fopen(p.c_str(), "r");
+    if (!f) return 0;
+    int v = -1;
+    if (std::fscanf(f, "%d", &v) != 1) v = -1;
+    std::fclose(f);
+    return (v >= 0 && v < kThemeCount) ? v : 0;
+}
+
+void saveTheme(int idx) {
+    const std::string p = themePath();
+    if (p.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
+    if (ec) return;
+    if (FILE* f = std::fopen(p.c_str(), "w")) {
+        std::fprintf(f, "%d\n", idx);
+        std::fclose(f);
+    }
+}
 
 // The online-AI contract, sent as the system message every move. Precise on
 // purpose: vague prompts made weak free models wander (prose, invented
@@ -185,19 +242,24 @@ int main(int argc, char** argv) {
                 << "\n"
                 << "Runs as a fullscreen terminal UI (needs a TTY).\n"
                 << "\n"
-                << "Modes: [1] pass & play  [2] vs Stockfish (engine via "
+                << "Modes: [1] play on person  [2] vs Stockfish (engine via "
                 << "'make engine' or any stockfish on PATH)  "
-                << "[3] play with online AI (Kilo gateway free models, needs curl)\n"
+                << "[3] play with online AI (Kilo gateway free models, needs curl)  "
+                << "[4] blindfold (vs Stockfish, board hidden, type moves)\n"
                 << "\n"
                 << "In game:\n"
-                << "  Arrows + Enter    cursor-driven moves (legal destinations highlighted)\n"
-                << "  Click             click a piece, then its destination square\n"
+                << "  Arrows + Enter    the easy way: select a piece, move to a marked square\n"
                 << "  a-h, 1-8 + Enter  type moves like e2e4\n"
                 << "  u / U             undo / redo\n"
                 << "  l                 load a FEN position\n"
-                << "  p / F             show PGN / FEN\n"
-                << "  A                 analyse the game (Stockfish review)\n"
-                << "  ? or F1           help     r restart   s resign   q quit\n";
+                << "  p / F             show PGN / FEN (c copies & closes)\n"
+                << "  A / a (game over)  analyse the game (Stockfish review)\n"
+                << "  v                 flip board (Play on Person)\n"
+                << "  t                 cycle board theme\n"
+                << "  s                 resign (menu: s opens settings)\n"
+                << "  m                 back to the menu (on game over)\n"
+                << "  j/k, PgUp/PgDn    browse the analysis lists\n"
+                << "  ? or F1           help     r restart   q quit (asks mid-game)\n";
             return 0;
         }
     }
@@ -212,16 +274,19 @@ int main(int argc, char** argv) {
 
     ChessBoard board;
     auto screen = ScreenInteractive::Fullscreen();
+    // Keyboard-only play: no mouse capture, so terminals keep their normal
+    // mouse behavior (text selection) and no click events ever arrive.
+    screen.TrackMouse(false);
 
     enum class Mode { PassAndPlay, VsAI, VsOnline };
-    enum class Overlay { None, Help, Pgn, Fen, LoadFen, ModelPick, Analysis };
+    enum class Overlay { None, Help, Pgn, Fen, LoadFen, ModelPick, Analysis, Settings };
     Mode mode = Mode::PassAndPlay;
     Overlay overlay = Overlay::None;
     std::string fenBuf;  // FEN being typed/pasted in the Load-FEN overlay
     // Stockfish bridge state (see src/uci.h): the engine IS the vs-AI
     // opponent. Found via $PLUSACHESS_STOCKFISH, PATH, or the bundled
     // engines/<platform>/ copy ('make engine'). A missing engine bounces
-    // mode [2] back to the menu; Pass & Play never needs it.
+    // mode [2] back to the menu; Play on Person never needs it.
     const std::string stockfishExe = findStockfish();
     Stockfish engine;  // RAII: stopped when main returns
     // Online AI state (see src/llm.h): Kilo gateway keyless free models via
@@ -239,11 +304,24 @@ int main(int argc, char** argv) {
     Square cursor{6, 4};  // starts on e2
     Square selected{-1, -1};
     std::vector<Square> legalTargets;  // destinations for the selected piece
-    Box boardBox;  // rendered board rect (mouse hit-testing); set every frame
+    bool boardFlipped = false;  // Play on Person: Black at the bottom
+    int themeIdx = loadTheme();  // persisted board theme (~/.config/plusachess)
+    bool blind = false;         // blindfold: board hidden, typed moves only
+    std::string tipMsg;         // randomized menu tip
+    int lastTip = -1;
+    auto refreshTip = [&]() {
+        std::random_device rd;
+        int idx = static_cast<int>(rd() % kTipCount);
+        if (idx == lastTip) idx = (idx + 1) % kTipCount;  // never repeat
+        lastTip = idx;
+        tipMsg = kTips[idx];
+    };
+    refreshTip();
     bool gameOver = false;
     std::string resultStr;
     std::string resultTag = "*";
     bool moveError = false;  // show last status in red (wrong/incomplete move)
+    bool confirmQuit = false;  // first q arms the mid-game quit confirmation
     std::map<std::string, int> posHistory;  // repetition counting (FIDE 9.2)
     std::vector<std::string> sans;          // moves played, in SAN
     std::vector<Snapshot> history;          // history[0] = position at game start
@@ -274,6 +352,7 @@ int main(int argc, char** argv) {
         std::vector<std::string> fens;     // fens[i] = position before move i
         analysis::Summary summary;
         std::string spark;
+        std::string coach;  // analysis engine summary line (deterministic)
     };
     auto ai = std::make_shared<AIState>();
     int spinFrame = 0;       // heartbeat frame for the busy spinner
@@ -300,6 +379,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> analysisFens;  // position before each analysed move
     analysis::Summary analysisSummary;
     std::string analysisSpark;
+    std::string analysisCoach;  // chess.com-style one-line summary
     int analysisSel = 0;
     int analysisScroll = 0;
 
@@ -436,6 +516,10 @@ int main(int argc, char** argv) {
                 }
             }
             analysis::Summary summary = analysis::summarize(plies);
+            // Engine coach line: a deterministic one-liner from the analysis
+            // data itself (worst blunder/erred move + accuracy comparison).
+            std::string coach = analysis::coachLine(summary, plies);
+            if (coach.size() > 68) coach = coach.substr(0, 68) + "...";
             std::lock_guard<std::mutex> lk(ai->mtx);
             ai->done = true;
             ai->phase = 3;
@@ -443,9 +527,28 @@ int main(int argc, char** argv) {
             ai->fens = std::move(fens);
             ai->summary = summary;
             ai->spark = std::move(spark);
+            ai->coach = std::move(coach);
             ai->err = std::move(err);
             if (ai->loopOpen) screenPtr->PostEvent(Event::Custom);
         }).detach();
+    };
+
+    // Analysis gating, shared by the 'A' key (any time) and the 'a' alias
+    // (game over only, where no move can be typed).
+    auto tryAnalyse = [&]() {
+        if (ai->busy) return true;
+        if (sans.empty()) {
+            statusMsg = "No moves to analyse yet.";
+            moveError = true;
+            return true;
+        }
+        if (!gameOver && mode != Mode::PassAndPlay) {
+            statusMsg = "Analysis reviews a finished game - finish it first (resigning erases the game).";
+            moveError = true;
+            return true;
+        }
+        launchAnalysis();
+        return true;
     };
 
     // Record the current position and return how many times it has occurred.
@@ -502,8 +605,10 @@ int main(int argc, char** argv) {
     auto startNewGame = [&]() {
         resetGameState();
         showMenu = false;
-        statusMsg = (mode == Mode::VsAI) ? "White to move. You are White."
-                                         : "White to move.";
+        statusMsg = (mode == Mode::VsAI && blind)
+                        ? "Blindfold: you are White. Type moves like e2e4."
+                        : (mode == Mode::VsAI) ? "White to move. You are White."
+                                               : "White to move.";
         // vs Stockfish: the engine must be up before the game starts; a
         // missing or broken engine bounces back to the menu with a hint.
         // Rematches reuse the running process (ucinewgame resets its state).
@@ -564,6 +669,8 @@ int main(int argc, char** argv) {
             gameOver = true;
         } else {
             statusMsg = turnStatus();
+            // Blindfold: announce the move that was just played.
+            if (blind && !sans.empty()) statusMsg = sans.back() + " played - " + statusMsg;
         }
     };
 
@@ -700,7 +807,7 @@ int main(int argc, char** argv) {
         return false;
     };
 
-    // Enter or click on the cursor square: select, move, or deselect.
+    // Enter on the cursor square: select, move, or deselect.
     auto cursorAction = [&]() {
         auto isOwnPiece = [&](Square sq) {
             Piece p = board.at(sq);
@@ -741,8 +848,8 @@ int main(int argc, char** argv) {
         Elements topLabels;
         topLabels.push_back(text(" ") | size(WIDTH, EQUAL, 2));
         for (int c = 0; c < 8; ++c)
-            topLabels.push_back(
-                text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, CELL_W));
+            topLabels.push_back(text(std::string(1, char('a' + (boardFlipped ? 7 - c : c)))) |
+                                center | size(WIDTH, EQUAL, CELL_W));
         rows.push_back(hbox(std::move(topLabels)));
 
         // King-in-check highlight target.
@@ -761,16 +868,17 @@ int main(int argc, char** argv) {
             if (withUi)
                 for (auto& t : legalTargets)
                     if (t.row == r && t.col == c) isTarget = true;
-            bg = squareColor(r, c) == Side::White ? Color::BlueLight : Color::Blue;
+            const BoardTheme& th = themeAt(themeIdx);
+            bg = squareColor(r, c) == Side::White ? th.light : th.dark;
             fg = (p.color == Side::White) ? Color::White : Color::Black;
             isBold = false;
             if (!withUi) return;
             if (b.hasLastMove() &&
                 ((b.lastMove().from.row == r && b.lastMove().from.col == c) ||
                  (b.lastMove().to.row == r && b.lastMove().to.col == c)))
-                bg = Color::GreenLight;
+                bg = th.lastMove;
             if (isTarget)
-                bg = (p.type != PieceType::Empty) ? Color::MagentaLight : Color::CyanLight;
+                bg = (p.type != PieceType::Empty) ? th.capture : Color::CyanLight;
             if (selected.row == r && selected.col == c) bg = Color::YellowLight;
             if (checkedKing.row == r && checkedKing.col == c) {
                 fg = Color::RedLight;
@@ -784,11 +892,14 @@ int main(int argc, char** argv) {
         };
 
         for (int r = 0; r < 8; ++r) {
+            // Display row/column map onto board coordinates when flipped.
+            const int br = boardFlipped ? 7 - r : r;
             Elements cols;
-            cols.push_back(
-                text(std::string(1, char('1' + (7 - r)))) | center | size(WIDTH, EQUAL, 2));
+            cols.push_back(text(std::string(1, char('1' + (boardFlipped ? r : 7 - r)))) |
+                           center | size(WIDTH, EQUAL, 2));
             for (int c = 0; c < 8; ++c) {
-                Square sq{r, c};
+                const int bc = boardFlipped ? 7 - c : c;
+                Square sq{br, bc};
                 Piece p = b.at(sq);
                 // Pad the glyph with spaces to the cell width so the
                 // background color fills every column (size() padding uses
@@ -799,7 +910,7 @@ int main(int argc, char** argv) {
 
                 Color bg, fg;
                 bool isBold = false, isTarget = false;
-                squareStyle(r, c, p, bg, fg, isBold, isTarget);
+                squareStyle(br, bc, p, bg, fg, isBold, isTarget);
                 if (isTarget && p.type == PieceType::Empty) content = pad + "•" + pad;
 
                 // Bold glyphs: the research-backed visibility boost — every
@@ -814,8 +925,8 @@ int main(int argc, char** argv) {
         Elements bottomLabels;
         bottomLabels.push_back(text(" ") | size(WIDTH, EQUAL, 2));
         for (int c = 0; c < 8; ++c)
-            bottomLabels.push_back(
-                text(std::string(1, char('a' + c))) | center | size(WIDTH, EQUAL, CELL_W));
+            bottomLabels.push_back(text(std::string(1, char('a' + (boardFlipped ? 7 - c : c)))) |
+                                   center | size(WIDTH, EQUAL, CELL_W));
         rows.push_back(hbox(std::move(bottomLabels)));
         return rows;
     };
@@ -852,12 +963,40 @@ int main(int argc, char** argv) {
                 separator(),
                 text("Press any key to close.") | dim,
             });
+        } else if (overlay == Overlay::Settings) {
+            Elements slines;
+            slines.push_back(text("Settings") | bold | color(Color::YellowLight));
+            slines.push_back(separator());
+            slines.push_back(text("  Board theme:   t  cycle (persists across restarts)"));
+            slines.push_back(text("  swatches:  light   dark   last move   capture") | dim);
+            // One preview row per theme: six solid swatches in that theme's
+            // own colors, so the palette is visible before it is chosen.
+            for (int i = 0; i < kThemeCount; i++) {
+                const BoardTheme& t = themeAt(i);
+                bool cur = (i == themeIdx);
+                slines.push_back(hbox({
+                    text(cur ? "> " : "  "),
+                    text("  ") | bgcolor(t.light),
+                    text("  ") | bgcolor(t.dark),
+                    text("  ") | bgcolor(t.light),
+                    text("  ") | bgcolor(t.dark),
+                    text("  ") | bgcolor(t.lastMove),
+                    text("  ") | bgcolor(t.capture),
+                    text("  " + std::string(t.name) + (cur ? "   (current)" : "")),
+                }));
+            }
+            slines.push_back(separator());
+            slines.push_back(text(std::string("  Flip board:   ") +
+                                  (boardFlipped ? "on " : "off") +
+                                  "      v  toggle (Play on Person)"));
+            slines.push_back(text("Esc: close (t and v act; any other key closes)") | dim);
+            body = vbox(std::move(slines));
         } else if (overlay == Overlay::Pgn) {
             const std::string hint = copyHint.empty()
-                ? std::string("c: copy, any other key: close")
+                ? std::string("c: copy & close, any other key: close")
                 : copyHint;
             body = vbox({
-                text("PGN - c copies it; no border, so selection stays clean") | bold |
+                text("PGN - c copies & closes; no border, so selection stays clean") | bold |
                     color(Color::YellowLight),
                 separator(),
                 textBlock(buildPgnDoc()),
@@ -866,10 +1005,10 @@ int main(int argc, char** argv) {
             });
         } else if (overlay == Overlay::Fen) {
             const std::string hint = copyHint.empty()
-                ? std::string("c: copy, any other key: close")
+                ? std::string("c: copy & close, any other key: close")
                 : copyHint;
             Elements lines;
-            lines.push_back(text("FEN - c copies it; no border, so selection stays clean") | bold |
+            lines.push_back(text("FEN - c copies & closes; no border, so selection stays clean") | bold |
                             color(Color::YellowLight));
             lines.push_back(separator());
             // Wrapped so the full six-field FEN fits an 80-column terminal.
@@ -933,9 +1072,11 @@ int main(int argc, char** argv) {
             lines.push_back(playerLine("Black", analysisSummary.black,
                                        analysisSummary.openB, analysisSummary.midB,
                                        analysisSummary.endB));
+            if (!analysisCoach.empty())
+                lines.push_back(text("Engine  " + analysisCoach) | color(Color::CyanLight));
             lines.push_back(text("Eval  " + analysisSpark) | color(Color::CyanLight));
             lines.push_back(separator());
-            constexpr int kVisible = 13;
+            constexpr int kVisible = 12;
             const int n = static_cast<int>(analysisPlies.size());
             if (analysisSel < analysisScroll) analysisScroll = analysisSel;
             if (analysisSel >= analysisScroll + kVisible)
@@ -1012,12 +1153,25 @@ int main(int argc, char** argv) {
         Side stm = board.sideToMove();
 
         std::string modeStr = (mode == Mode::PassAndPlay)
-            ? "Pass & Play"
-            : (mode == Mode::VsAI) ? "vs Stockfish" : "vs Online AI";
+            ? "Play on Person"
+            : (mode == Mode::VsAI) ? (blind ? "Blindfold" : "vs Stockfish")
+                                   : "vs Online AI";
 
-        // reflect captures the final rendered rect (centering included) so
-        // mouse clicks can be mapped back to squares.
-        Element boardEl = vbox(std::move(rows)) | border | reflect(boardBox);
+        Element boardEl;
+        if (blind) {
+            // Blindfold: the board stays hidden; the move list and the status
+            // announcements carry the game.
+            boardEl = vbox({
+                          text("BLINDFOLD") | bold | center | color(Color::RedLight),
+                          text(""),
+                          text("The board is hidden - play from memory.") | center,
+                          text("Type moves like e2e4, then press Enter.") | center,
+                          text("Every move is announced in the status line.") | center | dim,
+                          text("The move list on the right stays visible.") | center | dim,
+                      }) | border | center;
+        } else {
+            boardEl = vbox(std::move(rows)) | border | center;
+        }
 
         // Move list panel (SAN), right of the board.
         Elements mlines;
@@ -1072,7 +1226,9 @@ int main(int argc, char** argv) {
         const std::string spin =
             ai->busy.load() ? spinGlyph(spinFrame) + " " : std::string();
         if (showMenu) {
-            footer = text(spin + statusMsg) | center | dim;
+            footer = vbox({text(spin + statusMsg) | center | dim,
+                           text("[s] Settings: board theme, flip") | center | dim,
+                           text("Tip: " + tipMsg) | center | dim});
         } else if (gameOver && ai->busy.load()) {
             // Analysis of a finished game: keep the progress visible instead
             // of the static result line (it looked hung without this).
@@ -1087,9 +1243,9 @@ int main(int argc, char** argv) {
             if (moveError) state = text(spin + statusMsg) | color(Color::RedLight) | bold;
             else if (board.isCheck(stm)) state = text(spin + statusMsg) | color(Color::YellowLight) | bold;
             else state = text(spin + statusMsg) | dim;
-            // Placeholder so cursor/click moves are discoverable without help.
+            // Placeholder so cursor moves are discoverable without help.
             Element input = inputBuf.empty()
-                                ? text(" arrows/click/e2e4_") | dim
+                                ? text(" arrows/e2e4_") | dim
                                 : text(inputBuf + "_") | color(Color::CyanLight);
             // Two-line footer so nothing clips at the classic 80 columns.
             Element statusLine = hbox({
@@ -1108,8 +1264,10 @@ int main(int argc, char** argv) {
         content.push_back(separator());
         content.push_back(mainRow);
         if (gameOver)
-            content.push_back(text(" GAME OVER: " + resultStr + " ") | bold |
-                              color(Color::RedLight) | border | center);
+            content.push_back(text(" GAME OVER: " + resultStr +
+                                   (copyHint.empty() ? "" : " | " + copyHint) +
+                                   " ") |
+                              bold | color(Color::RedLight) | border | center);
         content.push_back(footer);
         return vbox(std::move(content)) | center;
     });
@@ -1132,6 +1290,7 @@ int main(int argc, char** argv) {
             std::vector<std::string> fens;
             analysis::Summary summary;
             std::string spark;
+            std::string coach;
             {
                 std::lock_guard<std::mutex> lk(ai->mtx);
                 progress = ai->progress;  // analysis ticks arrive without done
@@ -1145,6 +1304,7 @@ int main(int argc, char** argv) {
                     fens = ai->fens;
                     summary = ai->summary;
                     spark = ai->spark;
+                    coach = ai->coach;
                     ai->done = false;
                     ai->text.clear();
                     ai->err.clear();
@@ -1153,6 +1313,7 @@ int main(int argc, char** argv) {
                     ai->fens.clear();
                     ai->progress.clear();
                     ai->spark.clear();
+                    ai->coach.clear();
                 }
             }
             if (phase == 3 && !done) {
@@ -1172,6 +1333,7 @@ int main(int argc, char** argv) {
                 analysisFens = std::move(fens);
                 analysisSummary = summary;
                 analysisSpark = spark;
+                analysisCoach = std::move(coach);
                 analysisSel = 0;
                 analysisScroll = 0;
                 overlay = Overlay::Analysis;
@@ -1213,6 +1375,13 @@ int main(int argc, char** argv) {
             if (llm::extractUciMove(text, board.legalMoves(), m)) {
                 llmAttempt = 0;
                 commitMove(m);
+                // Show what the model actually said: the first line of its
+                // reply, clipped to the status line.
+                std::string said = text;
+                for (auto& ch : said)
+                    if (ch == '\n' || ch == '\r') ch = ' ';
+                if (said.size() > 58) said = said.substr(0, 58) + "...";
+                statusMsg = said.empty() ? turnStatus() : said;
                 return true;
             }
             if (++llmAttempt < 2) {
@@ -1236,7 +1405,8 @@ int main(int argc, char** argv) {
             (event == Event::Character('r') || event == Event::Character('u') ||
              event == Event::Character('U') || event == Event::Character('l') ||
              event == Event::Character('s') || event == Event::Character('1') ||
-             event == Event::Character('2') || event == Event::Character('3'))) {
+             event == Event::Character('2') || event == Event::Character('3') ||
+             event == Event::Character('4'))) {
             return true;
         }
         // --- Overlay open: it owns all input ------------------------------
@@ -1323,6 +1493,7 @@ int main(int argc, char** argv) {
                 if (event == Event::Return && count > 0) {
                     pickedModel = freeModels[modelSel].id;
                     mode = Mode::VsOnline;
+                    blind = false;
                     overlay = Overlay::None;
                     startNewGame();
                     return true;
@@ -1361,33 +1532,82 @@ int main(int argc, char** argv) {
                 }
                 return true;  // swallow the rest while reviewing
             }
+            if (overlay == Overlay::Settings) {
+                if (event == Event::Escape) {
+                    overlay = Overlay::None;
+                    return true;
+                }
+                if (event == Event::Character('t')) {
+                    themeIdx = (themeIdx + 1) % kThemeCount;
+                    saveTheme(themeIdx);
+                    return true;
+                }
+                // Ungated at the menu: flip is a display preference;
+                // the P&P gate lives in the in-game handler.
+                if (event == Event::Character('v')) {
+                    boardFlipped = !boardFlipped;
+                    return true;
+                }
+                overlay = Overlay::None;  // any other key closes
+                return true;
+            }
             if ((overlay == Overlay::Pgn || overlay == Overlay::Fen) &&
                 event == Event::Character('c')) {
                 copyHint = llm::exportText(
                     overlay == Overlay::Pgn ? "last.pgn" : "last.fen",
                     overlay == Overlay::Pgn ? buildPgnDoc() : board.fullFen());
-                return true;  // stay open; the hint line shows the result
+                // Close right away: a lone ESC after the blocking clipboard
+                // call can be swallowed by FTXUI's escape parser (it pairs
+                // with the next key), so the copy flow must never need it.
+                statusMsg = copyHint;
+                overlay = Overlay::None;
+                return true;
             }
             // Help / PGN / FEN: any key closes the overlay.
             overlay = Overlay::None;
             return true;
         }
 
-        // Quit (blocked while a promotion choice is pending).
+        // Quit (blocked while a promotion choice is pending). A game with
+        // moves in progress asks first, so a stray q can't throw it away;
+        // any other key disarms the prompt. Menu and game-over quit at once.
         if (event == Event::Character('q') && !awaitingPromotion) {
+            if (!showMenu && !gameOver && !sans.empty() && !confirmQuit) {
+                confirmQuit = true;
+                statusMsg = "Quit this game? Press q again to exit - any other key keeps playing.";
+                moveError = false;
+                return true;
+            }
             screen.ExitLoopClosure()();
             return true;
         }
+        if (confirmQuit) confirmQuit = false;
 
         // --- Mode menu -----------------------------------------------------
         if (showMenu) {
+            if (event == Event::Character('?') || event == Event::F1) {
+                overlay = Overlay::Help;
+                return true;
+            }
+            if (event == Event::Character('s')) {
+                overlay = Overlay::Settings;
+                return true;
+            }
             if (event == Event::Character('1')) {
                 mode = Mode::PassAndPlay;
+                blind = false;
                 startNewGame();
                 return true;
             }
             if (event == Event::Character('2')) {
                 mode = Mode::VsAI;
+                blind = false;
+                startNewGame();
+                return true;
+            }
+            if (event == Event::Character('4')) {
+                mode = Mode::VsAI;
+                blind = true;  // startNewGame's engine gate bounces if missing
                 startNewGame();
                 return true;
             }
@@ -1435,21 +1655,7 @@ int main(int argc, char** argv) {
         }
         if (event == Event::Character('p')) { copyHint.clear(); overlay = Overlay::Pgn; return true; }
         if (event == Event::Character('F')) { copyHint.clear(); overlay = Overlay::Fen; return true; }
-        if (event == Event::Character('A')) {
-            if (ai->busy) return true;
-            if (sans.empty()) {
-                statusMsg = "No moves to analyse yet.";
-                moveError = true;
-                return true;
-            }
-            if (!gameOver && mode != Mode::PassAndPlay) {
-                statusMsg = "Analysis reviews a finished game - finish it first (resigning erases the game).";
-                moveError = true;
-                return true;
-            }
-            launchAnalysis();
-            return true;
-        }
+        if (event == Event::Character('A')) return tryAnalyse();
         if (event == Event::Character('l')) { fenBuf.clear(); overlay = Overlay::LoadFen; return true; }
         if (event == Event::Character('u')) { undo(); return true; }
         if (event == Event::Character('U')) { redo(); return true; }
@@ -1460,8 +1666,12 @@ int main(int argc, char** argv) {
             if (event == Event::Character('m')) {
                 showMenu = true;
                 statusMsg = kMenuMsg;
+                refreshTip();
                 return true;
             }
+            // Lowercase 'a' is an a-file move character during play, but on
+            // game over no moves can be typed - alias it to analysis here.
+            if (event == Event::Character('a')) return tryAnalyse();
             return false;
         }
 
@@ -1472,45 +1682,67 @@ int main(int argc, char** argv) {
             resetGameState();
             showMenu = true;
             statusMsg = std::string("Game resigned. ") + kMenuMsg;
+            refreshTip();
             return true;
         }
 
-        // --- Mouse: a click lands the cursor on a square and acts on it -----
-        if (event.is_mouse()) {
-            const Mouse& m = event.mouse();
-            if (m.button == Mouse::Left && m.motion == Mouse::Pressed && !ai->busy) {
-                Square sq;
-                if (mouseToSquare(boardBox, m.x, m.y, sq)) {
-                    cursor = sq;
-                    inputBuf.clear();
-                    moveError = false;
-                    cursorAction();
-                }
+        // Flip: mirror the board for the second player (Play on Person).
+        // Key 'v', NOT 'f' - 'f' is a move character and stealing it broke
+        // every typed f-file move (f2f3 became "23").
+        if (event == Event::Character('v')) {
+            if (mode == Mode::PassAndPlay) {
+                boardFlipped = !boardFlipped;
+                statusMsg = boardFlipped ? "Board flipped - Black at the bottom."
+                                         : "Board upright - White at the bottom.";
+            } else {
+                statusMsg = "Flip is for Play on Person.";
             }
-            return true;  // swallow mouse events during play
+            moveError = false;
+            return true;
+        }
+        // Theme: cycle the board palette (persisted).
+        if (event == Event::Character('t')) {
+            themeIdx = (themeIdx + 1) % kThemeCount;
+            saveTheme(themeIdx);
+            statusMsg = std::string("Board theme: ") + themeAt(themeIdx).name;
+            moveError = false;
+            return true;
+        }
+
+        // Blindfold has no visible board: arrows would be invisible.
+        if (blind && (event == Event::ArrowLeft || event == Event::ArrowRight ||
+                      event == Event::ArrowUp || event == Event::ArrowDown)) {
+            statusMsg = "Blindfold: arrows are off - type your moves (e2e4).";
+            moveError = false;
+            return true;
         }
 
         // --- Cursor movement (switches to cursor input, drops typed move) ---
+        // Arrow directions follow the display, so they invert when flipped.
         if (event == Event::ArrowLeft) {
-            if (cursor.col > 0) cursor.col--;
+            cursor.col = boardFlipped ? std::min(7, cursor.col + 1)
+                                      : std::max(0, cursor.col - 1);
             inputBuf.clear();
             moveError = false;
             return true;
         }
         if (event == Event::ArrowRight) {
-            if (cursor.col < 7) cursor.col++;
+            cursor.col = boardFlipped ? std::max(0, cursor.col - 1)
+                                      : std::min(7, cursor.col + 1);
             inputBuf.clear();
             moveError = false;
             return true;
         }
         if (event == Event::ArrowUp) {
-            if (cursor.row > 0) cursor.row--;
+            cursor.row = boardFlipped ? std::min(7, cursor.row + 1)
+                                      : std::max(0, cursor.row - 1);
             inputBuf.clear();
             moveError = false;
             return true;
         }
         if (event == Event::ArrowDown) {
-            if (cursor.row < 7) cursor.row++;
+            cursor.row = boardFlipped ? std::max(0, cursor.row - 1)
+                                      : std::min(7, cursor.row + 1);
             inputBuf.clear();
             moveError = false;
             return true;
@@ -1537,6 +1769,11 @@ int main(int argc, char** argv) {
                     moveError = true;
                     inputBuf.clear();
                 }
+                return true;
+            }
+            if (blind) {
+                statusMsg = "Blindfold: type your moves (e2e4) and press Enter.";
+                moveError = false;
                 return true;
             }
             return cursorAction();
