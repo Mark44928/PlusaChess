@@ -43,13 +43,13 @@ namespace llm {
 
 inline constexpr const char* kGateway = "https://ai-gateway.kilo.ai/api/v1";
 
-// Completion budget for one move. Reasoning models bill their thinking
-// tokens against max_tokens: at the old 600 a reasoner hit finish_reason
-// "length" with content:null and no tool_call every turn (reproduced on
-// Kilo's ~recursive/flint-latest:free; 4096 returns the move). Every Kilo
-// free model advertises >= 8192 max_completion_tokens except the
-// openrouter/free router, so 4096 is safely inside every cap.
-inline constexpr int kChatMaxTokens = 4096;
+// Completion budget for one move (about 8K). Reasoning models bill their
+// thinking tokens against max_tokens: at the old 600 a reasoner hit
+// finish_reason "length" with content:null and no tool_call every turn
+// (reproduced on Kilo's ~recursive/flint-latest:free). Every Kilo free
+// model advertises >= 8192 max_completion_tokens except the openrouter/free
+// router, so 8000 gives near-cap room while staying under the smallest 8192.
+inline constexpr int kChatMaxTokens = 8000;
 
 // --- minimal JSON (only what the gateway returns) -------------------------
 

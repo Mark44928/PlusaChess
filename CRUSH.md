@@ -136,7 +136,8 @@ Makefile
   unaffected. Anonymous cap 200 req/h per IP. The mini JSON parser turns
   malformed remote bytes into Null, never a crash; smoke tests pin the filter,
   escapes/surrogates, and extraction without network. Completion budget
-  `kChatMaxTokens` = 4096 (reasoning models bill thinking tokens against
+  `kChatMaxTokens` = 8000 (about 8K, under the 8192 cap of the smallest free
+  model; reasoning models bill thinking tokens against
   max_tokens; 600 made reasoners end `finish_reason: length` with
   content:null and no tool call every turn — reproduced on
   ~recursive/flint-latest:free); curl `--max-time` 90 / read deadline 100 s
