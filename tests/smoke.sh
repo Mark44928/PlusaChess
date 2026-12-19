@@ -455,6 +455,39 @@ int main(int, char** argv) {
         assert(jsonContentMove("sure! {\"move\": \"e2e4\"} hope that helps") == "e2e4");
         assert(jsonContentMove("plain e2e4").empty());
         assert(jsonContentMove("{\"nope\":1}").empty());
+        // Reasoning-model replies: thinking lives in `reasoning`, only
+        // tool_calls/content count; a length-truncated reasoner gets the
+        // token-budget hint; the budget is big enough for real thinking
+        // (600 used to starve every move on reasoners).
+        assert(kChatMaxTokens >= 2048);
+        {
+            std::string cand, verr;
+            const Json reasonTool = parseJson(
+                "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{"
+                "\"content\":null,\"reasoning\":\"considering e4 and d4...\","
+                "\"tool_calls\":[{\"type\":\"function\",\"function\":{\"name\":\"make_move\","
+                "\"arguments\":\"{\\\"move\\\":\\\"e7e5\\\"}\"}}]}}]}");
+            assert(moveCandidateFromReply(reasonTool, cand, verr));
+            assert(cand == "e7e5");
+            const Json reasonJson = parseJson(
+                "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{"
+                "\"content\":\"{\\\"move\\\": \\\"d7d5\\\"}\",\"reasoning\":\"...\"}}]}");
+            assert(moveCandidateFromReply(reasonJson, cand, verr));
+            assert(cand == "d7d5");
+            const Json truncated = parseJson(
+                "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{"
+                "\"content\":\"\",\"reasoning\":\"still thinking...\"}}]}");
+            cand.clear(); verr.clear();
+            assert(!moveCandidateFromReply(truncated, cand, verr));
+            assert(verr.find("token limit") != std::string::npos);
+            const Json refused = parseJson(
+                "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":null}}]}");
+            assert(!moveCandidateFromReply(refused, cand, verr));
+            assert(verr.find("empty reply") != std::string::npos);
+            assert(!moveCandidateFromReply(parseJson(
+                "{\"error\":{\"message\":\"boom\",\"code\":400}}"), cand, verr));
+            assert(verr == "boom [HTTP 400]");
+        }
         // Offline catalog cache round-trip (HOME redirected into $TMPDIR).
         unsetenv("XDG_CACHE_HOME");
         const std::string cacheHome =

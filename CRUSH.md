@@ -135,7 +135,16 @@ Makefile
   escalation); no curl → the mode explains itself, the rest of the game is
   unaffected. Anonymous cap 200 req/h per IP. The mini JSON parser turns
   malformed remote bytes into Null, never a crash; smoke tests pin the filter,
-  escapes/surrogates, and extraction without network. Transient DNS/connect
+  escapes/surrogates, and extraction without network. Completion budget
+  `kChatMaxTokens` = 4096 (reasoning models bill thinking tokens against
+  max_tokens; 600 made reasoners end `finish_reason: length` with
+  content:null and no tool call every turn — reproduced on
+  ~recursive/flint-latest:free); curl `--max-time` 90 / read deadline 100 s
+  for slow reasoners. `moveCandidateFromReply` is the pure reducer (tool
+  call -> JSON content -> raw text; `reasoning` is never parsed for a move):
+  empty + finish_reason "length" -> "reply hit the token limit while
+  reasoning - try a non-reasoning model", otherwise "empty reply
+  (reasoning-only or refused)". Transient DNS/connect
   failures (curl exit 6/7) retry once; the last good catalog is cached
   best-effort (`~/.cache/plusachess/free-models.txt`, ids one per line) and
   used when a fetch fails — the picker then says "cached list - offline" —

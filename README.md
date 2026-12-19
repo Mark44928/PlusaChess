@@ -249,6 +249,11 @@ gateway marks free (`:free` suffix or `isFree` flag) are listed.
   reject forced choices still work. Whatever comes back is re-validated
   against the legal-move list; one corrective retry, then the game pauses
   with a status hint. The model id lands in the PGN's Black tag.
+- Reasoning models work: the completion budget is 4,096 tokens and the
+  curl read runs up to 90 s, because free reasoners count thinking tokens
+  against `max_tokens` (at 600 they hit `finish_reason: length` with no
+  tool call every turn). A reply truncated while thinking reports "reply
+  hit the token limit while reasoning - try a non-reasoning model".
 
 ### Game analysis (key `A`)
 

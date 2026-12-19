@@ -43,6 +43,14 @@ namespace llm {
 
 inline constexpr const char* kGateway = "https://ai-gateway.kilo.ai/api/v1";
 
+// Completion budget for one move. Reasoning models bill their thinking
+// tokens against max_tokens: at the old 600 a reasoner hit finish_reason
+// "length" with content:null and no tool_call every turn (reproduced on
+// Kilo's ~recursive/flint-latest:free; 4096 returns the move). Every Kilo
+// free model advertises >= 8192 max_completion_tokens except the
+// openrouter/free router, so 4096 is safely inside every cap.
+inline constexpr int kChatMaxTokens = 4096;
+
 // --- minimal JSON (only what the gateway returns) -------------------------
 
 struct Json {
@@ -697,32 +705,15 @@ inline std::string jsonContentMove(const std::string& content) {
     return "";
 }
 
-// One keyless completion. No Authorization header, ever (see file header).
-// The reply is reduced to a move candidate, most-structured source first:
-// a make_move tool call, then {"move": ...} JSON in the content, then the
-// raw content text. Everything downstream still validates the candidate
-// against legalMoves() before it may touch the board.
-inline bool chatCompletion(const std::string& curlPath, const std::string& model,
-                           const std::string& system, const std::string& user,
-                           std::string& outCandidate, std::string& err) {
-    const std::string body =
-        std::string("{\"model\":") + jsonString(model) +
-        ",\"messages\":[{\"role\":\"system\",\"content\":" + jsonString(system) +
-        "},{\"role\":\"user\",\"content\":" + jsonString(user) + "}],"
-        "\"tools\":[" + kMakeMoveTool + "],\"tool_choice\":\"auto\","
-        "\"max_tokens\":600,\"stream\":false}";
-    const CurlRun r = runCurlRetried(curlPath,
-        {"-sS", "--max-time", "60", "-X", "POST",
-         "-H", "Content-Type: application/json",
-         "-H", "User-Agent: PlusaChess",
-         "--data-binary", "@-",
-         std::string(kGateway) + "/chat/completions"},
-        body, 70);
-    if (r.code != 0) {
-        err = describeCurlError(r);
-        return false;
-    }
-    const Json j = parseJson(r.out);
+// Pure reply reducer: parsed chat-completion JSON -> move candidate (or a
+// status-line error). Prefers a make_move tool call, then {"move": ...} JSON
+// in the content, then raw content text. Reasoning models put their scratch
+// work in a separate `reasoning` field; only tool_calls/content may carry the
+// answer. When thinking ate the whole token budget they end with
+// finish_reason "length", content:null and no tool call — that is a token
+// budget problem, not a refusal, and gets its own hint.
+inline bool moveCandidateFromReply(const Json& j, std::string& outCandidate,
+                                   std::string& err) {
     const std::string gerr = gatewayErrorMessage(j);
     if (!gerr.empty()) {
         err = gerr;
@@ -743,11 +734,46 @@ inline bool chatCompletion(const std::string& curlPath, const std::string& model
         }
     }
     if (candidate.empty()) {
-        err = "empty reply (reasoning-only or refused)";
+        const Json* fr = choices->at(0).find("finish_reason");
+        const bool truncated =
+            fr && fr->type == Json::Type::String && fr->string == "length";
+        err = truncated
+                  ? "reply hit the token limit while reasoning - try a non-reasoning model"
+                  : "empty reply (reasoning-only or refused)";
         return false;
     }
-    outCandidate = candidate;
+    outCandidate = std::move(candidate);
     return true;
+}
+
+// One keyless completion. No Authorization header, ever (see file header).
+// The reply is reduced to a move candidate by moveCandidateFromReply.
+// Everything downstream still validates the candidate against legalMoves()
+// before it may touch the board.
+inline bool chatCompletion(const std::string& curlPath, const std::string& model,
+                           const std::string& system, const std::string& user,
+                           std::string& outCandidate, std::string& err) {
+    const std::string body =
+        std::string("{\"model\":") + jsonString(model) +
+        ",\"messages\":[{\"role\":\"system\",\"content\":" + jsonString(system) +
+        "},{\"role\":\"user\",\"content\":" + jsonString(user) + "}],"
+        "\"tools\":[" + kMakeMoveTool + "],\"tool_choice\":\"auto\","
+        "\"max_tokens\":" + std::to_string(kChatMaxTokens) +
+        ",\"stream\":false}";
+    // 90 s: thinking models can take tens of seconds before the move
+    // (observed ~20-52 s on free reasoners); the worker keeps the UI live.
+    const CurlRun r = runCurlRetried(curlPath,
+        {"-sS", "--max-time", "90", "-X", "POST",
+         "-H", "Content-Type: application/json",
+         "-H", "User-Agent: PlusaChess",
+         "--data-binary", "@-",
+         std::string(kGateway) + "/chat/completions"},
+        body, 100);
+    if (r.code != 0) {
+        err = describeCurlError(r);
+        return false;
+    }
+    return moveCandidateFromReply(parseJson(r.out), outCandidate, err);
 }
 
 // --- move extraction (untrusted prose -> legal move) ------------------------
