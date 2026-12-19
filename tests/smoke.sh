@@ -83,10 +83,10 @@ using namespace plusachess::llm;
 
 static Square sq(char file, char rank) { return {('8' - rank), (file - 'a')}; }
 
-// Bot roster sanity: eight named opponents, unique names, Elo ladder, the
+// Bot roster sanity: fifteen named opponents, unique names, Elo ladder, the
 // random bot engine-free and Nox maximum strength.
 static void checkBots() {
-    assert(kBotCount == 8);
+    assert(kBotCount == 15);
     std::string names[kBotCount];
     for (int i = 0; i < kBotCount; ++i) names[i] = botAt(i).name;
     for (int i = 0; i < kBotCount; ++i)
@@ -103,9 +103,9 @@ static void checkBots() {
            nox.hashMb == 64 && nox.moveTimeMs >= 2000);
     assert(std::string(botEloText(nox)) == "max");
     assert(nox.chatPct == 3 && nox.intro);
-    const Bot& mastas = botAt(5);
+    const Bot& mastas = botAt(6);
     assert(mastas.eloLimit && mastas.elo == 1500);
-    const Bot& hetras = botAt(6);
+    const Bot& hetras = botAt(7);
     assert(hetras.eloLimit && hetras.elo == 2000);
     assert(std::string(botEloText(hetras)) == "Elo 2000");
     assert(botAt(kBotCount).name == fib.name);  // wrap-around
@@ -401,133 +401,12 @@ int main(int, char** argv) {
         assert(findStockfish().empty());
     }
 
-    // --- LLM bridge: JSON, free filter, move extraction (pure functions) ---
     {
-        // Catalog sample: free via isFree, free via :free suffix, paid ones
-        // excluded even at zero price; escaped names survive parsing.
-        const Json cat = parseJson(
-            "{\"data\":["
-            "{\"id\":\"a/b:free\",\"name\":\"A \\\"q\\\" \\u00e9 \\ud83d\\ude00\"},"
-            "{\"id\":\"c/d\",\"name\":\"C\",\"isFree\":true,\"pricing\":{\"prompt\":\"0\"}},"
-            "{\"id\":\"e/f\",\"name\":\"E\",\"pricing\":{\"prompt\":\"0\",\"completion\":\"0\"}},"
-            "{\"id\":\"g/h\",\"isFree\":false}"
-            "]}");
-        const auto models = parseFreeModels(cat);
-        assert(models.size() == 2);
-        assert(models[0].id == "a/b:free");
-        assert(models[1].id == "c/d");
-        // \u00e9 -> UTF-8 C3 A9; surrogate pair -> UTF-8 F0 9F 98 80.
-        assert(models[0].name == "A \"q\" \xc3\xa9 \xf0\x9f\x98\x80");
-        // Malformed input parses to Null — remote bytes never crash us.
-        assert(parseJson("{\"data\":").type == Json::Type::Null);
-        assert(parseJson("").type == Json::Type::Null);
-        const Json nums = parseJson("{\"n\":-3.5e2,\"b\":true,\"z\":null}");
-        assert(nums.find("n")->number == -350.0);
-        assert(nums.find("b")->boolean);
-        assert(nums.find("z")->type == Json::Type::Null);
-        assert(nums.find("missing") == nullptr);
-        // jsonString round-trips through the parser.
-        const std::string weird = "he said \"hi\"\n\t\x01ok";
-        assert(parseJson(jsonString(weird)).string == weird);
-        // Gateway error envelopes become status-line messages.
-        assert(gatewayErrorMessage(parseJson("{\"error\":{\"message\":\"boom\",\"code\":400}}"))
-               == "boom [HTTP 400]");
-        assert(gatewayErrorMessage(parseJson("{\"error\":{\"code\":\"PAID_MODEL_AUTH_REQUIRED\"}}"))
-               == "HTTP PAID_MODEL_AUTH_REQUIRED");
-        assert(gatewayErrorMessage(parseJson("{\"data\":[]}")).empty());
-        // Move extraction from untrusted prose.
-        ChessBoard lb;
-        const auto lmv = lb.legalMoves();
-        Move lm;
-        assert(extractUciMove("e2e4", lmv, lm));
-        assert(extractUciMove("I will play e2e4. Great?", lmv, lm));
-        assert(extractUciMove("**e2e4**", lmv, lm));
-        assert(extractUciMove("e2-e4", lmv, lm));
-        assert(extractUciMove("E2E4", lmv, lm));
-        assert((lm.to == Square{4, 4}));
-        assert(!extractUciMove("e2e5", lmv, lm));  // illegal
-        assert(!extractUciMove("Qh4#", lmv, lm));  // SAN, not coordinates
-        assert(!extractUciMove("", lmv, lm));
-        // Promotion demands an explicit piece char (strict like bestmove).
-        ChessBoard lp;
-        assert(lp.setFen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1"));
-        const auto lpm = lp.legalMoves();
-        assert(extractUciMove("Underpromotion: e7e8n!", lpm, lm));
-        assert(lm.promotion == PieceType::Knight);
-        assert(extractUciMove("e7e8q", lpm, lm));
-        assert(lm.promotion == PieceType::Queen);
-        assert(!extractUciMove("e7e8", lpm, lm));  // no piece char
-        // The prompt's legal list uses the same UCI shape matchUciMove eats.
-        const std::string list = legalListUci(lmv);
-        assert(list.find("e2e4") != std::string::npos);
-        assert(list.find("g1f3") != std::string::npos);
-        assert(legalListUci(lpm).find("e7e8q") != std::string::npos);
-        // Structured reply parsing: make_move tool call, then JSON content.
-        const Json toolReply = parseJson(
-            "{\"choices\":[{\"message\":{\"content\":null,\"tool_calls\":[{\"id\":\"c1\","
-            "\"type\":\"function\",\"function\":{\"name\":\"make_move\","
-            "\"arguments\":\"{\\\"move\\\": \\\"e7e5\\\"}\"}}]}}]}");
-        assert(toolCallMove(toolReply) == "e7e5");
-        // A hallucinated tool name is not the contract.
-        const Json wrongTool = parseJson(
-            "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"eat_pawn\","
-            "\"arguments\":\"{\\\"move\\\": \\\"e7e5\\\"}\"}}]}}]}");
-        assert(toolCallMove(wrongTool).empty());
-        // Non-standard providers: arguments as an object instead of a string.
-        const Json objArgs = parseJson(
-            "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"make_move\","
-            "\"arguments\":{\"move\":\"g1f3\"}}}]}}]}");
-        assert(toolCallMove(objArgs) == "g1f3");
-        assert(toolCallMove(parseJson("{\"choices\":[]}")).empty());
-        assert(toolCallMove(parseJson("garbage")).empty());
-        assert(jsonContentMove("{\"move\": \"d8h4\"}") == "d8h4");
-        assert(jsonContentMove("```json\n{\"move\":\"d8h4\"}\n```") == "d8h4");
-        assert(jsonContentMove("sure! {\"move\": \"e2e4\"} hope that helps") == "e2e4");
-        assert(jsonContentMove("plain e2e4").empty());
-        assert(jsonContentMove("{\"nope\":1}").empty());
-        // Reasoning-model replies: thinking lives in `reasoning`, only
-        // tool_calls/content count; a length-truncated reasoner gets the
-        // token-budget hint; the budget is big enough for real thinking
-        // (600 used to starve every move on reasoners).
-        assert(kChatMaxTokens >= 2048);
-        {
-            std::string cand, verr;
-            const Json reasonTool = parseJson(
-                "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{"
-                "\"content\":null,\"reasoning\":\"considering e4 and d4...\","
-                "\"tool_calls\":[{\"type\":\"function\",\"function\":{\"name\":\"make_move\","
-                "\"arguments\":\"{\\\"move\\\":\\\"e7e5\\\"}\"}}]}}]}");
-            assert(moveCandidateFromReply(reasonTool, cand, verr));
-            assert(cand == "e7e5");
-            const Json reasonJson = parseJson(
-                "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{"
-                "\"content\":\"{\\\"move\\\": \\\"d7d5\\\"}\",\"reasoning\":\"...\"}}]}");
-            assert(moveCandidateFromReply(reasonJson, cand, verr));
-            assert(cand == "d7d5");
-            const Json truncated = parseJson(
-                "{\"choices\":[{\"finish_reason\":\"length\",\"message\":{"
-                "\"content\":\"\",\"reasoning\":\"still thinking...\"}}]}");
-            cand.clear(); verr.clear();
-            assert(!moveCandidateFromReply(truncated, cand, verr));
-            assert(verr.find("token limit") != std::string::npos);
-            const Json refused = parseJson(
-                "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":null}}]}");
-            assert(!moveCandidateFromReply(refused, cand, verr));
-            assert(verr.find("empty reply") != std::string::npos);
-            assert(!moveCandidateFromReply(parseJson(
-                "{\"error\":{\"message\":\"boom\",\"code\":400}}"), cand, verr));
-            assert(verr == "boom [HTTP 400]");
-        }
-        // Offline catalog cache round-trip (HOME redirected into $TMPDIR).
         unsetenv("XDG_CACHE_HOME");
         const std::string cacheHome =
             std::string(getenv("TMPDIR") ? getenv("TMPDIR") : ".") + "/pcs-cache-test";
         setenv("HOME", cacheHome.c_str(), 1);
-        assert(saveCachedModels({{"a/b:free", "A"}, {"c/d", ""}}));
-        const auto cachedBack = loadCachedModels();
-        assert(cachedBack.size() == 2);
-        assert(cachedBack[0].id == "a/b:free");
-        assert(cachedBack[1].id == "c/d");
+
         // exportText writes into the cache dir (HOME redirected above);
         // without termux-api the file path is the honest answer.
         const std::string exp = exportText("last.test", "hello\nworld\n");

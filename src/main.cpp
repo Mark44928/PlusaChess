@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -155,7 +156,7 @@ const char* const kHelpText =
     "  Red king in check    last move / capture tints follow the theme\n";
 
 const char* const kMenuMsg =
-    "Select mode: [1] Play on Person  [2] Play a Bot  [3] Online AI  [4] Blindfold";
+    "Select mode: [1] Play on Person  [2] Play a Bot  [3] Blindfold  [4] Battle";
 
 // Randomized menu tips (kMenuMsg's second footer line).
 const char* const kTips[] = {
@@ -173,8 +174,9 @@ const char* const kTips[] = {
     "Press H for a Stockfish hint on your turn.",
     "[d] at the menu picks the bot (Fib 0 Elo .. Nox max).",
     "Menu s: c switches playing White or Black vs the bot.",
+    "[4] Battle: pick two opponents and watch them play.",
 };
-constexpr int kTipCount = 14;
+constexpr int kTipCount = 15;
 
 // Board themes: square pair plus the two highlight colors that must never
 // match the squares (cursor white and check red are universal).
@@ -243,23 +245,6 @@ void saveBot(int idx) { saveSettingInt("bot.txt", idx); }
 int loadSide() { return loadSettingInt("side.txt", 0, 2); }  // 0 = White, 1 = Black
 void saveSide(int idx) { saveSettingInt("side.txt", idx); }
 
-// The online-AI contract, sent as the system message every move. Precise on
-// purpose: vague prompts made weak free models wander (prose, invented
-// moves). Structured reply = make_move tool call, then JSON content,
-// then raw text — all three are re-validated against legalMoves() before
-// anything commits.
-const char* const kLlmSys =
-    "You are PlusaChess. You play Black; the human plays White.\n"
-    "Each turn the user message provides two lines:\n"
-    "  FEN: <the current position, standard six-field notation>\n"
-    "  Your legal moves: <every legal move for Black, comma-separated, UCI notation>\n"
-    "Your one job: choose Black's next move.\n"
-    "Reply by calling the make_move tool exactly once, passing a move copied exactly\n"
-    "from the legal list (UCI: e2e4 for a quiet move, e7e8q for a promotion).\n"
-    "Fallback if tool calling is unavailable: reply with only {\"move\": \"<uci>\"}.\n"
-    "Never play a move outside the legal list. No analysis, no prose, no comments.\n"
-    "One move per turn; then the game sends you the new position.";
-
 }  // namespace
 
 // Full game state captured for undo/redo snapshots.
@@ -287,8 +272,8 @@ int main(int argc, char** argv) {
                 << "\n"
                 << "Modes: [1] play on person  [2] play a bot (Fib..Nox; engine via "
                 << "'make engine' or any stockfish on PATH)  "
-                << "[3] play with online AI (Kilo gateway free models, needs curl)  "
-                << "[4] blindfold (board hidden, type moves; same bot roster)\n"
+                << "[3] blindfold (board hidden, type moves; same bot roster)\n"
+                << "[4] battle - pick two opponents (bot / Stockfish) and watch\n"
                 << "\n"
                 << "In game:\n"
                 << "  Arrows + Enter    the easy way: select a piece, move to a marked square\n"
@@ -327,8 +312,8 @@ int main(int argc, char** argv) {
     // mouse behavior (text selection) and no click events ever arrive.
     screen.TrackMouse(false);
 
-    enum class Mode { PassAndPlay, VsAI, VsOnline };
-    enum class Overlay { None, Help, Pgn, Fen, LoadFen, ModelPick, BotPick, Analysis, Settings };
+    enum class Mode { PassAndPlay, VsAI, Battle };
+    enum class Overlay { None, Help, Pgn, Fen, LoadFen, BotPick, Analysis, Settings, BattlePick };
     Mode mode = Mode::PassAndPlay;
     Overlay overlay = Overlay::None;
     std::string fenBuf;  // FEN being typed/pasted in the Load-FEN overlay
@@ -338,17 +323,18 @@ int main(int argc, char** argv) {
     // mode [2] back to the menu; Play on Person never needs it.
     const std::string stockfishExe = findStockfish();
     Stockfish engine;  // RAII: stopped when main returns
-    // Online AI state (see src/llm.h): Kilo gateway keyless free models via
-    // curl. curlExe is resolved once; mode [3] refetches the catalog each
-    // time it is chosen (free-model availability churns).
-    const std::string curlExe = llm::findCurl();
-    std::vector<llm::Model> freeModels;
-    int modelSel = 0;
-    int modelScroll = 0;
     int botSel = 0;      // bot picker selection at the mode menu ([d])
     int botScroll = 0;
-    bool modelsCached = false;  // picker shows a cached list when offline
-    std::string pickedModel;
+    // Battle mode: two opponents play themselves (watch mode). Each side is
+    // one of a roster bot (kind 0) or raw Stockfish (kind 1).
+    struct BOpp { int kind = 0; int botIdx = 0; };
+    BOpp battleWhite, battleBlack;
+    int battleSelW = 0, battleSelB = 1;  // picker entries: bots, then Stockfish
+    int battleSide = 0;                  // 0 White, 1 Black
+    int battleScroll = 0;
+    bool pendingBattle = false;
+    bool battleAbort = false;            // [s] stop cancels the in-flight reply
+    std::function<void()> battleStart;   // assigned once the battle lambdas exist
     std::string statusMsg = kMenuMsg;
     std::string inputBuf;
     bool showMenu = true;
@@ -356,6 +342,7 @@ int main(int argc, char** argv) {
     Square selected{-1, -1};
     std::vector<Square> legalTargets;  // destinations for the selected piece
     bool boardFlipped = false;  // Play on Person: Black at the bottom
+    bool pppRotate = true;
     int themeIdx = loadTheme();  // persisted board theme (~/.config/plusachess)
     int botIdx = loadBot();  // named opponent (Fib .. Nox)
     Side humanSide = loadSide() == 1 ? Side::Black : Side::White;  // vs the bot
@@ -382,10 +369,10 @@ int main(int argc, char** argv) {
     bool awaitingPromotion = false;         // human pawn reached last rank
     Move pendingPromotion;                  // the move awaiting a piece choice
 
-    // --- Async AI worker ---------------------------------------------------
-    // Slow calls (an LLM completion, a catalog fetch) run on a detached
-    // worker so the TUI keeps rendering a "thinking" status instead of
-    // looking hung. Protocol: the worker captures value copies plus the
+    // --- Async worker -------------------------------------------------------
+    // Slow calls (a game analysis search, a clipboard handoff) run on a
+    // detached worker so the TUI keeps rendering a "thinking" status instead
+    // of looking hung. Protocol: the worker captures value copies plus the
     // shared heap state (never the board, never main's stack), writes its
     // result under the mutex, and posts a Custom wake-up event only while
     // loopOpen. main closes loopOpen right after screen.Loop returns and
@@ -396,10 +383,9 @@ int main(int argc, char** argv) {
         bool loopOpen = true;
         std::atomic<bool> busy{false};  // a worker or deferred think is in flight
         bool done = false;
-        int phase = 0;  // 1 = LLM reply, 2 = model fetch, 3 = game analysis
+        int phase = 0;  // 3 = game analysis, 4 = clipboard handoff
         std::string text;
         std::string err;
-        std::vector<llm::Model> models;
         std::string progress;              // analysis status ticks
         std::vector<analysis::Ply> plies;  // analysis result payload
         std::vector<std::string> fens;     // fens[i] = position before move i
@@ -411,7 +397,6 @@ int main(int argc, char** argv) {
     int spinFrame = 0;       // heartbeat frame for the busy spinner
     bool pendingAi = false;  // VsAI think deferred one frame so its status renders
     bool pendingHint = false;  // hint search deferred one frame (key H)
-    int llmAttempt = 0;      // corrective-retry counter (max two attempts)
 
     // 300 ms heartbeat: posts Custom events while the busy flag is up so the
     // spinner animates instead of the status line sitting still. Exits itself
@@ -437,42 +422,6 @@ int main(int argc, char** argv) {
     std::string analysisCoach;  // chess.com-style one-line summary
     int analysisSel = 0;
     int analysisScroll = 0;
-
-    auto launchLLM = [&](const std::string& sys, const std::string& usr) {
-        ai->busy = true;
-        startHeartbeat();
-        statusMsg = pickedModel + " is thinking...";
-        moveError = false;
-        std::thread([ai, screenPtr = &screen, curlExe, pickedModel, sys, usr] {
-            std::string content, err;
-            const bool ok =
-                llm::chatCompletion(curlExe, pickedModel, sys, usr, content, err);
-            std::lock_guard<std::mutex> lk(ai->mtx);
-            ai->done = true;
-            ai->phase = 1;
-            ai->text = ok ? content : std::string();
-            ai->err = ok ? std::string() : err;
-            if (ai->loopOpen) screenPtr->PostEvent(Event::Custom);
-        }).detach();
-    };
-
-    auto launchFetch = [&]() {
-        ai->busy = true;
-        startHeartbeat();
-        statusMsg = "Fetching free models from the Kilo gateway...";
-        moveError = false;
-        std::thread([ai, screenPtr = &screen, curlExe] {
-            std::vector<llm::Model> models;
-            std::string err;
-            const bool ok = llm::fetchFreeModels(models, err);
-            std::lock_guard<std::mutex> lk(ai->mtx);
-            ai->done = true;
-            ai->phase = 2;
-            ai->models = ok ? std::move(models) : std::vector<llm::Model>{};
-            ai->err = ok ? std::string() : err;
-            if (ai->loopOpen) screenPtr->PostEvent(Event::Custom);
-        }).detach();
-    };
 
     // Export PGN/FEN to the clipboard (c in the PGN/FEN overlay). The file
     // write is instant; termux-clipboard-set can take seconds to wake
@@ -694,7 +643,7 @@ int main(int argc, char** argv) {
     };
 
     // Queue the AI reply when it is the engine's turn (VsAI: the side that is
-    // not humanSide; VsOnline: Black, since the human is always White).
+    // not humanSide).
     auto maybeAI = [&]() {
         if (gameOver) return;
         if (mode == Mode::VsAI) {
@@ -714,19 +663,6 @@ int main(int argc, char** argv) {
             screen.PostEvent(Event::Custom);
             return;
         }
-        if (mode != Mode::VsOnline || board.sideToMove() != Side::Black) return;
-        if (ai->busy) return;  // a reply is already in flight
-        // Online AI: one keyless chat completion per move, on the worker
-        // thread so the TUI keeps rendering a "thinking" status instead of
-        // looking hung. The reply is prose we do not trust — the Custom
-        // handler re-validates it before committing, with one corrective
-        // retry.
-        llmAttempt = 0;
-        launchLLM(
-            kLlmSys,
-            "FEN: " + board.fullFen() +
-                "\nYour legal moves: " + llm::legalListUci(board.legalMoves()) +
-                "\nCall make_move with exactly one move from that list.");
     };
 
     // Apply one bot's UCI strength options to the running engine (Limit
@@ -783,8 +719,6 @@ int main(int argc, char** argv) {
             // Your side sits at the bottom; as Black the engine moves first.
             boardFlipped = humanSide == Side::Black;
             cursor = humanSide == Side::Black ? Square{1, 4} : Square{6, 4};
-        } else if (mode == Mode::VsOnline) {
-            boardFlipped = false;
         }
         statusMsg = (mode == Mode::VsAI && blind)
                         ? "Blindfold: you are " + sideName(humanSide) + ". Type moves like e2e4."
@@ -824,6 +758,31 @@ int main(int argc, char** argv) {
                     botSpeak(ib.intro);
             }
         }
+        if (mode == Mode::Battle) {
+            auto bl = [&](const BOpp& o) -> std::string {
+                if (o.kind == 1) return "Stockfish";
+                return botAt(o.botIdx).name;
+            };
+            statusMsg = "Battle: " + bl(battleWhite) + " (White) vs " + bl(battleBlack) +
+                        " (Black) - watching.";
+            auto needsEngine = [&](const BOpp& o) -> bool {
+                if (o.kind == 1) return true;
+                if (o.kind == 0) return !botAt(o.botIdx).random;
+                return false;
+            };
+            if (needsEngine(battleWhite) || needsEngine(battleBlack)) {
+                if (stockfishExe.empty() ||
+                    (!engine.running() && !engine.start(stockfishExe))) {
+                    showMenu = true;
+                    statusMsg = stockfishExe.empty()
+                        ? "Stockfish not found - run 'make engine' (or pkg install stockfish)."
+                        : "Stockfish failed to start - check the engine binary.";
+                    return;
+                }
+                engine.newGame();
+            }
+            battleStart();
+        }
     };
 
     // After a move, detect automatic draws (dead position, 50-move, repetition).
@@ -860,8 +819,17 @@ int main(int argc, char** argv) {
         Side side = board.sideToMove();
         if (board.isCheckmate(side)) {
             gameOver = true;
-            resultStr = sideName(side == Side::White ? Side::Black : Side::White) +
-                        std::string(" wins by checkmate!");
+            {
+                const Side winner = side == Side::White ? Side::Black : Side::White;
+                if (mode == Mode::Battle) {
+                    const BOpp& o = winner == Side::White ? battleWhite : battleBlack;
+                    const std::string wname =
+                        (o.kind == 1) ? std::string("Stockfish") : botAt(o.botIdx).name;
+                    resultStr = wname + " (" + sideName(winner) + ") Wins by checkmate!";
+                } else {
+                    resultStr = sideName(winner) + std::string(" Wins by checkmate!");
+                }
+            }
             resultTag = (side == Side::White) ? "0-1" : "1-0";
         } else if (board.isStalemate(side)) {
             gameOver = true;
@@ -888,6 +856,8 @@ int main(int argc, char** argv) {
         moveError = false;
         postMoveStatus();
         botChatHook();
+        if (mode == Mode::PassAndPlay && pppRotate)
+            boardFlipped = (board.sideToMove() == Side::Black);
         // A fresh move abandons any redo tail.
         if (histPos + 1 < history.size()) history.resize(histPos + 1);
         history.push_back(snapshotNow());
@@ -928,6 +898,101 @@ int main(int argc, char** argv) {
         moveError = true;
     };
 
+    // Battle: who is on the move and its opponent entry.
+    auto battleOpp = [&]() -> const BOpp& {
+        return board.sideToMove() == Side::White ? battleWhite : battleBlack;
+    };
+    auto battleLabel = [&](const BOpp& o) -> std::string {
+        if (o.kind == 1) return "Stockfish";
+        return botAt(o.botIdx).name;
+    };
+    // Raw Stockfish side: full strength, fixed think budget.
+    auto applyStockfishOpts = [&]() -> bool {
+        if (!engine.running()) return false;
+        if (!engine.setOption("UCI_LimitStrength", "false")) return false;
+        if (!engine.setOption("Skill Level", "20")) return false;
+        if (!engine.setOption("Threads", "2")) return false;
+        if (!engine.setOption("Hash", "32")) return false;
+        if (!engine.setOption("MultiPV", "1")) return false;
+        return true;
+    };
+    // Queue the next battle move (engine sides defer the blocking search one
+    // loop iteration like maybeAI).
+    auto maybeBattle = [&]() {
+        if (gameOver) return;
+        if (mode != Mode::Battle || overlay != Overlay::None) return;
+        if (battleAbort) {
+            battleAbort = false;
+            return;
+        }
+        const BOpp& o = battleOpp();
+        ai->busy = true;
+        pendingBattle = true;
+        const bool fast = (o.kind == 0) ? botAt(o.botIdx).random : false;
+        statusMsg = battleLabel(o) + (fast ? " is moving..." : " is thinking...");
+        moveError = false;
+        startHeartbeat();
+        screen.PostEvent(Event::Custom);
+    };
+    // The engine side's move, from the Custom handler (status rendered first).
+    auto runBattleMove = [&]() {
+        if (battleAbort) {
+            battleAbort = false;
+            return;
+        }
+        std::vector<Move> legal = board.legalMoves();
+        if (legal.empty()) return;
+        const BOpp& o = battleOpp();
+        static std::mt19937 brng((std::random_device())());
+        auto randomLegal = [&]() -> Move {
+            std::uniform_int_distribution<size_t> pick(0, legal.size() - 1);
+            return legal[pick(brng)];
+        };
+        if (o.kind == 0) {
+            const Bot& bot = botAt(o.botIdx);
+            if (bot.random ||
+                (bot.blunderPct > 0 &&
+                 std::uniform_int_distribution<int>(1, 100)(brng) <= bot.blunderPct)) {
+                commitMove(randomLegal());
+                maybeBattle();
+                return;
+            }
+            if (!applyBotOptions(bot) || !engine.running()) {
+                statusMsg = "Stockfish unavailable - [r] restart, [q] quit.";
+                moveError = true;
+                return;
+            }
+            std::string uci;
+            Move m{{-1, -1}, {-1, -1}};
+            if (engine.think(board.fullFen(), bot.moveTimeMs, uci, bot.depth) &&
+                matchUciMove(uci, board.legalMoves(), m) && m.from.row >= 0) {
+                commitMove(m);
+                maybeBattle();
+                return;
+            }
+            statusMsg = "Stockfish unavailable - [r] restart, [q] quit.";
+            moveError = true;
+            return;
+        }
+        // Raw Stockfish side.
+        if (!applyStockfishOpts()) {
+            statusMsg = "Stockfish unavailable - [r] restart, [q] quit.";
+            moveError = true;
+            return;
+        }
+        std::string uci;
+        Move m{{-1, -1}, {-1, -1}};
+        if (engine.think(board.fullFen(), 800, uci, 0) &&
+            matchUciMove(uci, board.legalMoves(), m) && m.from.row >= 0) {
+            commitMove(m);
+            maybeBattle();
+            return;
+        }
+        statusMsg = "Stockfish unavailable - [r] restart, [q] quit.";
+        moveError = true;
+    };
+    battleStart = maybeBattle;
+
     // Hint (key H): ask the game engine for its preferred move in the current
     // position and show it in the status line. Runs from the Custom handler so
     // the "looking for a hint" status renders first; always searches at full
@@ -958,16 +1023,18 @@ int main(int argc, char** argv) {
     };
 
     // Human may only move on their own turn: Play on Person always; vs
-    // the bot / Blindfold only on humanSide; Online AI human is White.
+    // the bot / Blindfold only on humanSide; battle never.
     // Without this gate cursor moves or typed moves played FOR the engine
-    // while it was thinking (seconds-long window with the online AI).
+    // while it was thinking.
     auto humanToMove = [&]() -> bool {
         if (mode == Mode::VsAI) return board.sideToMove() == humanSide;
-        if (mode == Mode::VsOnline) return board.sideToMove() == Side::White;
+        if (mode == Mode::Battle) return false;
         return true;
     };
     auto aiWaitMsg = [&]() -> std::string {
-        const char* who = (mode == Mode::VsAI) ? botAt(botIdx).name : "Online AI";
+        std::string who = (mode == Mode::VsAI)
+                              ? botAt(botIdx).name
+                              : battleLabel(battleOpp());
         return std::string("Wait - ") + who + " is moving.";
     };
 
@@ -984,6 +1051,8 @@ int main(int argc, char** argv) {
             --target;
         histPos = target;
         restore(history[histPos]);
+        if (mode == Mode::PassAndPlay && pppRotate)
+            boardFlipped = (board.sideToMove() == Side::Black);
         // Vs AI: a restored position with the engine to move (e.g. a FEN
         // loaded with the engine first) still needs a reply, or the game
         // would sit waiting on nobody. commitMove truncates the redo tail so
@@ -1002,6 +1071,8 @@ int main(int argc, char** argv) {
         }
         ++histPos;
         restore(history[histPos]);
+        if (mode == Mode::PassAndPlay && pppRotate)
+            boardFlipped = (board.sideToMove() == Side::Black);
         // Vs AI: if the restored position has the engine to move (human move
         // recorded, reply not yet), let the engine reply again.
         if (mode == Mode::VsAI && !gameOver && board.sideToMove() != humanSide)
@@ -1121,7 +1192,7 @@ int main(int argc, char** argv) {
                 fg = Color::RedLight;
                 isBold = true;
             }
-            if (cursor.row == r && cursor.col == c) {
+            if (cursor.row == r && cursor.col == c && mode != Mode::Battle) {
                 bg = Color::White;
                 fg = Color::Black;
                 isBold = true;
@@ -1176,10 +1247,11 @@ int main(int argc, char** argv) {
         const std::string botName = botAt(botIdx).name;
         const std::string whiteName =
             (mode == Mode::VsAI) ? (humanSide == Side::White ? "Human" : botName)
+            : (mode == Mode::Battle) ? battleLabel(battleWhite)
                                  : "White";
         const std::string blackName =
             (mode == Mode::VsAI) ? (humanSide == Side::Black ? "Human" : botName)
-            : (mode == Mode::VsOnline) ? pickedModel
+            : (mode == Mode::Battle) ? battleLabel(battleBlack)
                                        : "Black";
         return buildPgn(sans, resultTag, firstSide, firstNum, whiteName, blackName);
     };
@@ -1268,28 +1340,6 @@ int main(int argc, char** argv) {
             lines.push_back(separator());
             lines.push_back(text(hint) | dim);
             body = vbox(std::move(lines));
-        } else if (overlay == Overlay::ModelPick) {
-            Elements lines;
-            lines.push_back(text("Play with online AI - pick a free model") | bold |
-                            color(Color::YellowLight));
-            lines.push_back(text("Kilo gateway, keyless - anonymous cap 200 requests/h per IP") | dim);
-            lines.push_back(separator());
-            constexpr int kVisible = 14;
-            const int count = static_cast<int>(freeModels.size());
-            if (modelSel < modelScroll) modelScroll = modelSel;
-            if (modelSel >= modelScroll + kVisible) modelScroll = modelSel - kVisible + 1;
-            for (int i = modelScroll; i < count && i < modelScroll + kVisible; ++i) {
-                const std::string line = (i == modelSel ? "> " : "  ") + freeModels[i].id;
-                lines.push_back(i == modelSel
-                    ? text(line) | bold | color(Color::CyanLight)
-                    : text(line) | dim);
-            }
-            lines.push_back(separator());
-            lines.push_back(text(std::to_string(count) + " free models" +
-                                 (modelsCached ? " (cached list - offline)" : "") +
-                                 " - Up/Down or j/k: move, "
-                                 "Enter: play, Esc: back") | dim);
-            body = vbox(std::move(lines));
         } else if (overlay == Overlay::BotPick) {
             Elements lines;
             lines.push_back(text("Pick your bot") | bold | color(Color::YellowLight));
@@ -1313,6 +1363,38 @@ int main(int argc, char** argv) {
             }
             lines.push_back(separator());
             lines.push_back(text("Up/Down or j/k move, Enter chooses, Esc back") | dim);
+            body = vbox(std::move(lines));
+        } else if (overlay == Overlay::BattlePick) {
+            Elements lines;
+            constexpr int kVisible = 14;
+            const int count = kBotCount + 1;
+            auto entryLabel = [&](int i) -> std::string {
+                if (i < kBotCount)
+                    return std::string(botAt(i).name) + " " + botEloText(botAt(i));
+                return "Stockfish max";
+            };
+            lines.push_back(text("Battle - pick the two opponents") | bold |
+                            color(Color::YellowLight));
+            lines.push_back(text(entryLabel(battleSelW) + " (White) vs " +
+                                 entryLabel(battleSelB) + " (Black) - w/b side, Enter fight") |
+                            dim);
+            lines.push_back(separator());
+            int scroll = battleScroll;
+            const int& sel = battleSide == 0 ? battleSelW : battleSelB;
+            if (sel < scroll) scroll = sel;
+            if (sel >= scroll + kVisible) scroll = sel - kVisible + 1;
+            battleScroll = scroll;
+            for (int i = scroll; i < count && i < scroll + kVisible; ++i) {
+                std::string row;
+                row += (battleSelW == i) ? "W>" : "  ";
+                row += (battleSelB == i) ? "B>" : "  ";
+                row += (i == sel) ? "> " : "   ";
+                row += entryLabel(i);
+                lines.push_back(i == sel ? text(row) | bold | color(Color::CyanLight)
+                                         : text(row) | dim);
+            }
+            lines.push_back(separator());
+            lines.push_back(text("j/k move, w/b side, Enter fight, Esc back") | dim);
             body = vbox(std::move(lines));
         } else if (overlay == Overlay::Analysis) {
             auto phasePct = [](const analysis::PhaseStat& x) -> std::string {
@@ -1432,7 +1514,8 @@ int main(int argc, char** argv) {
             : (mode == Mode::VsAI)
                   ? (blind ? std::string("Blindfold")
                            : std::string("vs ") + botAt(botIdx).name)
-                  : std::string("vs Online AI");
+                  : std::string("Battle: ") + battleLabel(battleWhite) + " (White) vs " +
+                        battleLabel(battleBlack) + " (Black)";
 
         Element boardEl;
         if (blind) {
@@ -1529,7 +1612,9 @@ int main(int argc, char** argv) {
             // the message (the quit prompt read "MoQuit this game? Press...").
             const std::string prefix = " " + modeStr + " | Move " +
                                        std::to_string(board.fullmoveNumber()) + " | ";
-            const std::string inputStr = inputBuf.empty() ? " arrows/e2e4_" : inputBuf + "_";
+            const std::string inputStr =
+                (mode == Mode::Battle) ? std::string()
+                : inputBuf.empty() ? " arrows/e2e4_" : inputBuf + "_";
             const std::string shown = spin + statusMsg;
             constexpr size_t kFrameCols = 78;
             auto stateEl = [&](const std::string& msg, bool clip) -> Element {
@@ -1539,6 +1624,8 @@ int main(int argc, char** argv) {
                 return text(out) | dim;
             };
             auto inputEl = [&]() -> Element {
+                if (mode == Mode::Battle)
+                    return text("");
                 return inputBuf.empty() ? text(" arrows/e2e4_") | dim
                                         : text(inputBuf + "_") | color(Color::CyanLight);
             };
@@ -1549,8 +1636,12 @@ int main(int argc, char** argv) {
                 statusLine = vbox({stateEl(shown, true), hbox({text(prefix) | dim, inputEl()})});
             }
             Element hintLine =
-                text(" [?]help [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") |
-                dim;
+                (mode == Mode::Battle && !gameOver)
+                    ? text(" [?]help [l]FEN [p/F]PGN [A]nalyse [r]estart [s]stop [q]uit") | dim
+                : (mode == Mode::PassAndPlay)
+                      ? text(" [?]help [v]rotate [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") | dim
+                : text(" [?]help [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") |
+                      dim;
             Elements foot = {statusLine};
             if (!botChat.empty()) foot.push_back(text("  " + botChat) | dim);
             foot.push_back(hintLine);
@@ -1580,6 +1671,17 @@ int main(int argc, char** argv) {
                 runHint();
                 return true;
             }
+            if (pendingBattle) {  // deferred battle engine move; status rendered
+                pendingBattle = false;
+                if (battleAbort) {
+                    battleAbort = false;
+                    ai->busy = false;
+                    return true;
+                }
+                ai->busy = false;
+                runBattleMove();
+                return true;
+            }
             if (pendingAi) {  // deferred VsAI think; its status already rendered
                 pendingAi = false;
                 ai->busy = false;
@@ -1589,7 +1691,6 @@ int main(int argc, char** argv) {
             bool done = false;
             int phase = 0;
             std::string text, err, progress;
-            std::vector<llm::Model> models;
             std::vector<analysis::Ply> plies;
             std::vector<std::string> fens;
             analysis::Summary summary;
@@ -1603,7 +1704,6 @@ int main(int argc, char** argv) {
                     done = true;
                     text = ai->text;
                     err = ai->err;
-                    models = ai->models;
                     plies = ai->plies;
                     fens = ai->fens;
                     summary = ai->summary;
@@ -1612,7 +1712,6 @@ int main(int argc, char** argv) {
                     ai->done = false;
                     ai->text.clear();
                     ai->err.clear();
-                    ai->models.clear();
                     ai->plies.clear();
                     ai->fens.clear();
                     ai->progress.clear();
@@ -1649,63 +1748,20 @@ int main(int argc, char** argv) {
                 overlay = Overlay::Analysis;
                 return true;
             }
-            if (phase == 2) {
-                // Catalog fetch: cache the good list, or fall back to it.
-                if (!err.empty()) {
-                    models = llm::loadCachedModels();
-                    modelsCached = !models.empty();
-                    if (models.empty()) {
-                        statusMsg = "Model list failed: " + err;
-                        moveError = true;
-                        return true;
-                    }
-                } else {
-                    modelsCached = false;
-                    llm::saveCachedModels(models);  // best-effort
-                }
-                if (models.empty()) {
-                    statusMsg = "Gateway listed no free models right now.";
-                    moveError = true;
-                    return true;
-                }
-                freeModels = std::move(models);
-                modelSel = 0;
-                modelScroll = 0;
-                overlay = Overlay::ModelPick;
-                return true;
-            }
-            // phase == 1: an LLM reply candidate (tool call, JSON, or raw
-            // text). Untrusted — validate, one corrective retry, then pause.
-            if (!err.empty()) {
-                statusMsg = "Online AI error: " + err + " - [r] restart, [u] undo.";
-                moveError = true;
-                return true;
-            }
-            Move m{{-1, -1}, {-1, -1}};
-            if (llm::extractUciMove(text, board.legalMoves(), m)) {
-                llmAttempt = 0;
-                commitMove(m);
-                // Show what the model actually said: the first line of its
-                // reply, clipped to the status line.
-                std::string said = text;
-                for (auto& ch : said)
-                    if (ch == '\n' || ch == '\r') ch = ' ';
-                if (said.size() > 58) said = said.substr(0, 58) + "...";
-                statusMsg = said.empty() ? turnStatus() : said;
-                return true;
-            }
-            if (++llmAttempt < 2) {
-                launchLLM(
-                    kLlmSys,
-                    "FEN: " + board.fullFen() +
-                        "\nYour previous reply was not a legal move. Call make_move again"
-                        " with exactly one move from: " +
-                        llm::legalListUci(board.legalMoves()));
-                return true;
-            }
-            llmAttempt = 0;
-            statusMsg = "Online AI never produced a legal move - [r] restart, [u] undo.";
-            moveError = true;
+        }
+        // Battle: [s] stops the watch even mid-think; the abort flag keeps a
+        // reply already in flight from landing on the stopped board.
+        if (mode == Mode::Battle && event == Event::Character('s')) {
+            battleAbort = true;
+            resetGameState();
+            showMenu = true;
+            statusMsg = std::string("Battle stopped. ") + kMenuMsg;
+            refreshTip();
+            return true;
+        }
+        if (mode == Mode::Battle && !gameOver && event == Event::Character('r')) {
+            battleAbort = true;  // a reply in flight must not land on the reset
+            startNewGame();
             return true;
         }
         // While a worker is in flight, swallow the keys that would race its
@@ -1715,8 +1771,12 @@ int main(int argc, char** argv) {
             (event == Event::Character('r') || event == Event::Character('u') ||
              event == Event::Character('U') || event == Event::Character('l') ||
              event == Event::Character('s') || event == Event::Character('1') ||
-             event == Event::Character('2') || event == Event::Character('3') ||
-             event == Event::Character('4'))) {
+             event == Event::Character('2') ||
+             event == Event::Character('3') || event == Event::Character('4'))) {
+            if (mode == Mode::Battle) {
+                statusMsg = "Keys wait - " + battleLabel(battleOpp()) + " is thinking.";
+                moveError = true;
+            }
             return true;
         }
         // --- Overlay open: it owns all input ------------------------------
@@ -1743,11 +1803,16 @@ int main(int argc, char** argv) {
                         overlay = Overlay::None;
                         // A loaded position can be check/mate/draw already.
                         postMoveStatus();
+                        if (mode == Mode::PassAndPlay && pppRotate)
+                            boardFlipped = (board.sideToMove() == Side::Black);
                         if (!gameOver) {
                             statusMsg += " (FEN loaded)";
                             // Vs AI with Black to move: let the AI reply,
                             // otherwise the game would wait on nobody.
-                            maybeAI();
+                            if (mode == Mode::Battle)
+                                maybeBattle();
+                            else
+                                maybeAI();
                         }
                     } else {
                         statusMsg = "Invalid FEN.";
@@ -1782,29 +1847,46 @@ int main(int argc, char** argv) {
                 }
                 return true;  // swallow other keys while loading
             }
-            if (overlay == Overlay::ModelPick) {
-                const int count = static_cast<int>(freeModels.size());
+            if (overlay == Overlay::BattlePick) {
+                const int count = kBotCount + 1;
+                auto getEntry = [&](int i) -> BOpp {
+                    BOpp e;
+                    if (i < kBotCount) {
+                        e.kind = 0;
+                        e.botIdx = i;
+                    } else {
+                        e.kind = 1;
+                    }
+                    return e;
+                };
+                int& sel = battleSide == 0 ? battleSelW : battleSelB;
                 if (event == Event::ArrowUp || event == Event::Character('k')) {
-                    if (modelSel > 0) --modelSel;
+                    if (sel > 0) --sel;
                     return true;
                 }
                 if (event == Event::ArrowDown || event == Event::Character('j')) {
-                    if (modelSel + 1 < count) ++modelSel;
+                    if (sel + 1 < count) ++sel;
                     return true;
                 }
                 if (event == Event::PageUp) {
-                    modelSel = modelSel - 14 > 0 ? modelSel - 14 : 0;
+                    sel = sel - 14 > 0 ? sel - 14 : 0;
                     return true;
                 }
                 if (event == Event::PageDown) {
-                    modelSel = modelSel + 14 < count - 1 ? modelSel + 14 : count - 1;
+                    sel = sel + 14 < count - 1 ? sel + 14 : count - 1;
                     return true;
                 }
+                if (event == Event::Character('w')) battleSide = 0;
+                if (event == Event::Character('b')) battleSide = 1;
+                if (event == Event::Tab) battleSide = 1 - battleSide;
                 if (event == Event::Return && count > 0) {
-                    pickedModel = freeModels[modelSel].id;
-                    mode = Mode::VsOnline;
+                    if (battleSelW >= count) battleSelW = count - 1;
+                    if (battleSelB >= count) battleSelB = count - 1;
+                    battleWhite = getEntry(battleSelW);
+                    battleBlack = getEntry(battleSelB);
+                    mode = Mode::Battle;
                     blind = false;
-                    humanSide = Side::White;  // online AI always plays Black
+                    humanSide = Side::White;
                     overlay = Overlay::None;
                     startNewGame();
                     return true;
@@ -1964,20 +2046,19 @@ int main(int argc, char** argv) {
                 startNewGame();
                 return true;
             }
-            if (event == Event::Character('4')) {
+            if (event == Event::Character('3')) {
                 mode = Mode::VsAI;
                 blind = true;  // startNewGame's engine gate bounces if missing
                 startNewGame();
                 return true;
             }
-            if (event == Event::Character('3')) {
-                if (curlExe.empty()) {
-                    statusMsg = "curl not found - needed for the online AI.";
-                    moveError = true;
-                    return true;
-                }
-                if (ai->busy) return true;  // a fetch or move is already in flight
-                launchFetch();
+            if (event == Event::Character('4')) {
+                if (ai->busy) return true;
+                battleSelW = 0;
+                battleSelB = 1;
+                battleSide = 0;
+                battleScroll = 0;
+                overlay = Overlay::BattlePick;
                 return true;
             }
             return false;
@@ -2016,16 +2097,39 @@ int main(int argc, char** argv) {
         if (event == Event::Character('F')) { copyHint.clear(); overlay = Overlay::Fen; return true; }
         if (event == Event::Character('A')) return tryAnalyse();
         if (event == Event::Character('l')) { fenBuf.clear(); overlay = Overlay::LoadFen; return true; }
-        if (event == Event::Character('u')) { undo(); return true; }
-        if (event == Event::Character('U')) { redo(); return true; }
+        if (event == Event::Character('u')) {
+            if (mode == Mode::Battle && !gameOver) {
+                statusMsg = "Undo is off while the battle plays.";
+                moveError = true;
+                return true;
+            }
+            undo();
+            return true;
+        }
+        if (event == Event::Character('U')) {
+            if (mode == Mode::Battle && !gameOver) {
+                statusMsg = "Redo is off while the battle plays.";
+                moveError = true;
+                return true;
+            }
+            redo();
+            return true;
+        }
+        if (mode == Mode::Battle && !gameOver &&
+            event == Event::Character('m')) {
+            showMenu = true;
+            statusMsg = kMenuMsg;
+            refreshTip();
+            return true;
+        }
         // Flip and theme are display preferences: keep them live on game over
         // too (they used to fall through to the game-over guard and vanish).
         // Key 'v', NOT 'f' - 'f' is a move character (f2f3 used to lose its f).
         if (event == Event::Character('v')) {
             if (mode == Mode::PassAndPlay) {
-                boardFlipped = !boardFlipped;
-                statusMsg = boardFlipped ? "Board flipped - Black at the bottom."
-                                         : "Board upright - White at the bottom.";
+                pppRotate = !pppRotate;
+                statusMsg = pppRotate ? "Rotate board on - turns after each move."
+                                      : "Rotate board off - v flips by hand.";
             } else {
                 statusMsg = "Flip is for Play on Person.";
             }
@@ -2059,6 +2163,11 @@ int main(int argc, char** argv) {
         // Hint (uppercase H): lowercase h is the h-file in typed moves, so
         // the hint key must never be lowercase.
         if (event == Event::Character('H')) {
+            if (mode == Mode::Battle) {
+                statusMsg = "Hints are off while the battle plays.";
+                moveError = true;
+                return true;
+            }
             if (ai->busy) return true;
             if (stockfishExe.empty()) {
                 statusMsg = "Hints need Stockfish - run 'make engine' (or pkg install stockfish).";

@@ -5,9 +5,8 @@
 A terminal chess game in C++17 + FTXUI. Single binary, no runtime deps beyond
 libc/pthread. The rules come from the vendored chess-library (MIT); the
 opponents are external: Stockfish over UCI (`make engine` fetches it — the
-engine bytes are never committed) and, in "play with online AI" mode, free
-LLMs from the keyless Kilo gateway through `curl`. Both spawn as subprocesses,
-never linked. FTXUI and chess.hpp are vendored in `third_party/`.
+engine bytes are never committed), spawned as a subprocess and never linked.
+FTXUI and chess.hpp are vendored in `third_party/`.
 
 ## Build & gate
 
@@ -28,7 +27,7 @@ src/
   chess.h      — game API: board, moves, FEN/SAN/draws (pimpl; library-free)
   chess.cpp    — adapter over the vendored chess-library (rules authority)
   uci.h        — Stockfish UCI bridge (external opponent; header-only)
-  llm.h        — keyless Kilo gateway client for the online-AI mode (header-only)
+  llm.h        — PGN/FEN export + clipboard helpers (header-only)
   analysis.h   — pure analysis math for the game review (header-only)
   main.cpp     — FTXUI rendering, input handling, game loop
 third_party/
@@ -95,7 +94,7 @@ Makefile
   menu with `[d]` opening `Overlay::BotPick`; Enter saves the choice to
   `~/.config/plusachess/bot.txt`, Esc cancels) replaces the old
   Easy/Normal/Hard levels:
-  eight named opponents Fib (random, engine-free) .. Nox (maximum strength).
+  fifteen named opponents Fib (random, engine-free) .. Nox (maximum strength).
   Each bot talks Chess.com-style (bot chat: intro at game start, reactions to
   player moves, comments on its own moves, end lines on checkmate/draw;
   chatPct is the per-move chance — weak bots chatty, Nox 3% and mostly
@@ -106,7 +105,6 @@ Makefile
   restarting a dead engine. `Stockfish::think(fen, ms, out, depth)` caps depth
   for weak bots; blunder bots roll a random legal move before searching.
   Fib never starts the engine, so it plays without Stockfish installed.
-  Online AI always plays Black (humanSide forced White at pick).
 - Play as Black (vs the bot / Blindfold): `humanSide` in `main.cpp`,
   toggled by Settings `c` and persisted in `~/.config/plusachess/side.txt`.
   The engine is the side that is NOT `humanSide`: `maybeAI` queues it when
@@ -117,10 +115,10 @@ Makefile
   the engine move when the restored position is `!= humanSide`; PGN names
   swap (`Stockfish`/`Human`).
 - Move turn gate: `humanToMove()` — Play on Person always; VsAI only on
-  `humanSide`; VsOnline only for White. `cursorAction()` and the typed-move
+  `humanSide`; Battle never. `cursorAction()` and the typed-move
   Enter submit both refuse with "Wait - <engine> is moving." when it is the
   engine's turn. Before this gate the cursor/typed moves could play FOR the
-  engine while it was thinking (a seconds-long window with the online AI).
+  engine while it was thinking.
 - Hint (key `H` — uppercase, because lowercase `h` must stay the h-file in
   typed moves, like the `f`-flip lesson): asks the game Stockfish for its
   preferred move in the current position and prints `Hint: <san> (<uci>)` in
@@ -130,43 +128,7 @@ Makefile
   Skill Level 20 / 800 ms) and restores the chosen bot afterwards via
   `applyBotOptions`; engine init failures report a status and no move is
   touched. Works in Blindfold too (the hint is text).
-- Online AI mode (`src/llm.h`, menu `[3]`): a free LLM plays Black via the
-  keyless Kilo gateway (OpenAI-compatible). Invariants: keyless means NO
-  Authorization header ever (the gateway 401s unverifiable bearers); free
-  filter = `:free` suffix OR `isFree` flag — zero pricing alone is not proof;
-  model replies arrive through an MCP-style contract — a `make_move` tool
-  call (tools sent with `tool_choice: "auto"`; some free-pool models reject
-  forced choices), then `{"move": ...}` JSON content, then raw UCI text —
-  all untrusted: `extractUciMove` + `matchUciMove` re-validate the candidate
-  against `legalMoves()` before commit, one corrective retry, then a pause;
-  HTTP runs through `curl` subprocesses under
-  the UCI bridge's rules (deadline-bounded reads, SIGPIPE ignored, reaped with
-  escalation); no curl → the mode explains itself, the rest of the game is
-  unaffected. Anonymous cap 200 req/h per IP. The mini JSON parser turns
-  malformed remote bytes into Null, never a crash; smoke tests pin the filter,
-  escapes/surrogates, and extraction without network. Completion budget
-  `kChatMaxTokens` = 8000 (about 8K, under the 8192 cap of the smallest free
-  model; reasoning models bill thinking tokens against
-  max_tokens; 600 made reasoners end `finish_reason: length` with
-  content:null and no tool call every turn — reproduced on
-  ~recursive/flint-latest:free); curl `--max-time` 90 / read deadline 100 s
-  for slow reasoners. `moveCandidateFromReply` is the pure reducer (tool
-  call -> JSON content -> raw text; `reasoning` is never parsed for a move):
-  empty + finish_reason "length" -> "reply hit the token limit while
-  reasoning - try a non-reasoning model", otherwise "empty reply
-  (reasoning-only or refused)". Transient DNS/connect
-  failures (curl exit 6/7) retry once; the last good catalog is cached
-  best-effort (`~/.cache/plusachess/free-models.txt`, ids one per line) and
-  used when a fetch fails — the picker then says "cached list - offline" —
-  because a network hiccup must not lock mode [3] out. Slow gateway calls
-  (chat completion, catalog fetch) run on detached workers so the TUI keeps
-  rendering a thinking/fetching status; a worker never touches the board
-  (everything it needs is captured by value at launch), writes its result
-  under a mutex, and posts a Custom wake-up event only while `loopOpen` —
-  main closes that flag right after `screen.Loop` returns and before the
-  screen can die. Results apply on the main thread; keys that would race a
-  pending result (`r`/`u`/`U`/`l`/`s`/`1`/`2`/`3`) are swallowed while busy.
-  PGN/FEN overlays render unbordered so terminal selection copies clean
+- PGN/FEN overlays render unbordered so terminal selection copies clean
   text; `c` exports: the file write is instant (`llm::saveExport`), the
   clipboard handoff runs on a detached worker (`llm::copyToClipboard` wraps
   `timeout 15 termux-clipboard-set`, which takes 3-9 s to wake Termux:API on
@@ -215,16 +177,26 @@ Makefile
   thread like plies/summary): the preview shows the position AFTER the
   selected move.
 - Menu & play round: mode `[1]` is "Play on Person" (the enum stays
-  `Mode::PassAndPlay`); `[4]` Blindfold = VsAI with `blind` set — the board
+  `Mode::PassAndPlay`); `[3]` Blindfold = VsAI with `blind` set — the board
   area renders a BLINDFOLD panel (move list + status carry the game),
   arrows/Enter-on-cursor are disabled with a hint, and `postMoveStatus`
   announces every move ("e5 played - White to move."). Blindfold uses
   `humanSide` too ("Blindfold: you are Black. Type moves like e2e4.").
+- Battle mode `[4]` (mode menu): pick White and Black opponents from the
+  bot roster or raw Stockfish (full strength, 800 ms/move;
+  `w`/`b` switch side, j/k move, Enter fights) and watch them play;
+  the same opponent on both sides is allowed. `maybeBattle()` chains every
+  opponent reply (engine sides deferred one loop iteration like `maybeAI`);
+  the cursor and input hints are hidden
+  while it plays, undo/redo/hints keys are off, `s` stops the watch back
+  to the menu, `r` restarts the same pairing, `q` quits. The title and start
+  status name each side's color (`Fib (White) vs Nox (Black)`); game over
+  names the winning bot and its color (`Jake (Black) Wins by checkmate!`).
 - Settings overlay (key `s` at the mode menu only): `t` cycles `themeAt()`
   (each row previews the theme's six swatches: light/dark/last-move/capture,
   rendered with `bgcolor`),
   `v` toggles the flip (ungated at the menu - it is a display
-  preference; the in-game `v` stays P&P-only), `c` toggles `humanSide` (White/Black vs
+  preference; in-game `v` toggles P&P auto-rotate after each move), `c` toggles `humanSide` (White/Black vs
   the bot / Blindfold); Esc or any other key closes.
   Display: bracketed keys `[t]`/`[v]`/`[c]` in one key column, values
   padded to a fixed column, dim sub-lines for the theme swatch legend,
@@ -262,8 +234,6 @@ Makefile
   (worst blunder/erred move + accuracy comparison, clipped to 68 chars),
   pinned by smoke tests. The earlier Kilo-gateway LLM coach was replaced:
   the gateway proved too flaky, and no network call remains in analysis.
-- Online-AI moves show the model's own reply (first line, clipped to 58)
-  in the status line after the move commits.
 - Every wait is visible: `AIState.busy` (atomic) drives a 300 ms heartbeat
   thread that posts Custom events, so a braille spinner animates in the status
   line while any worker runs, and the game-over footer shows the analysis

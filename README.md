@@ -33,19 +33,16 @@ opponent — Stockfish.
   start, reactions to your moves, comments on their own, end lines on
   checkmate and draws — each line shown as `<Bot>: "..."` under the footer.
   Weak bots are chatty (Fib speaks ~80% of turns); Nox mostly says "...".
-  Play on Person, online AI and analysis are unaffected.
+  Play on Person and analysis are unaffected.
 - **Hint** (`H`) — ask Stockfish for its preferred move in the current
   position; the suggested SAN move appears in the status line (full-strength
   search, independent of the chosen bot)
-- **vs online AI** — mode `[3]` lets a free LLM play Black through the
-  keyless [Kilo gateway](https://kilo.ai/docs/gateway): pick any free model,
-  no signup, no API key. Needs `curl` (200 requests/h anonymous cap). Model
-  replies are untrusted prose — every move is re-validated against the
-  legal-move list before it touches the board. The model's own words show
-  in the status line after each move.
-- **Blindfold** — mode `[4]` plays the chosen bot with the board hidden: type
+
+- **Blindfold** — mode `[3]` plays the chosen bot with the board hidden: type
   your moves, read the announcements, keep the position in your head. The
   move list stays visible — the training-wheels level of blindfold chess.
+- **Battle** — mode `[4]` picks two opponents (bot / Stockfish) and
+  watches them play themselves; the same opponent on both sides is allowed.
 - **Game analysis** (`A`) — a Chess.com-style review computed by the bundled
   Stockfish: per-move verdicts (★ Best, ! Excellent, ✓ Good, ?! Inaccuracy,
   ? Mistake, ?? Blunder), accuracy % and ACPL per player, phase splits, an
@@ -112,8 +109,8 @@ On launch, pick a mode:
 
 - `[1]` Play on Person
 - `[2]` Play a Bot (you play White by default — change side in Settings)
-- `[3]` Play with online AI (pick a free Kilo model)
-- `[4]` Blindfold (board hidden — type your moves; same bots)
+- `[3]` Blindfold (board hidden — type your moves; same bots)
+- `[4]` Battle — pick two opponents (bot / Stockfish) and watch them play; the same opponent on both sides is allowed
 - `[d]` Bots — pick the opponent: Fib 0 Elo .. Nox max
 - `[s]` Settings (board theme with color previews, flip, side)
 - `[q]` Quit
@@ -248,38 +245,6 @@ Or put any UCI engine on your `PATH` as `stockfish`, or point
 `$PLUSACHESS_STOCKFISH` at one. `./install.sh` copies the bundled engine to
 `<prefix>/lib/plusachess/` when it is present.
 
-### Playing the online AI
-
-Mode `[3]` fetches the Kilo gateway's free-model catalog (`GET /models`, no
-auth), lets you pick one with the arrow keys, then plays Black with
-single-move chat completions. Keyless by design: no `Authorization` header is
-ever sent (the gateway 401s an unverifiable bearer), and only models the
-gateway marks free (`:free` suffix or `isFree` flag) are listed.
-
-- Needs `curl` on `$PATH` (or `$PLUSACHESS_CURL`); Pass & Play and the rules
-  never touch the network.
-- Slow calls run on worker threads — the status line shows
-  "`<model>` is thinking..." or "Fetching free models..." instead of the
-  screen freezing.
-- DNS/connect hiccups are retried once; if the catalog still cannot be
-  fetched, the picker falls back to the last good list (cached under
-  `~/.cache/plusachess/free-models.txt` and labeled "cached list - offline").
-- Anonymous cap: 200 requests/h per IP; a full game is typically 30–80.
-- Free models may log prompts upstream (the gateway marks
-  `mayTrainOnYourPrompts`) — chess positions, nothing more, but know it.
-- Replies follow an MCP-style structured contract: the model calls a
-  `make_move` tool (`{"move": "e7e5"}`), with `{"move": ...}` JSON content
-  and plain UCI text as fallbacks — `tool_choice` is "auto", so models that
-  reject forced choices still work. Whatever comes back is re-validated
-  against the legal-move list; one corrective retry, then the game pauses
-  with a status hint. The model id lands in the PGN's Black tag.
-- Reasoning models work: the completion budget is 8,000 tokens (about 8K,
-  under the 8192 cap of the smallest free model) and the curl read runs up
-  to 90 s, because free reasoners count thinking tokens against
-  `max_tokens` (at 600 they hit `finish_reason: length` with no tool call
-  every turn). A reply truncated while thinking reports "reply hit the
-  token limit while reasoning - try a non-reasoning model".
-
 ### Game analysis (key `A`)
 
 Press `A` on a finished game (any mode) or mid-game in Pass & Play. The
@@ -314,7 +279,7 @@ GPLv3 — [https://www.gnu.org/licenses/gpl-3.0.html](https://www.gnu.org/licens
 
 ## More from Mark44928
 
-Built by [Mark44928](https://github.com/Mark44928) — dependency-free Termux + Linux tools, games, calculators, themes and offline-first web PWAs.
+Built by [Mark44928](https://github.com/Mark44928) — mostly small tools for Termux and Linux: games, calculators, themes and offline-first web PWAs; a few TUIs lean on FTXUI or Textual.
 
 - [GitHub profile](https://github.com/Mark44928)
 - [Project hub](https://mark44928.github.io/Mark44928/)

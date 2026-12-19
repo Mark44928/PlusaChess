@@ -106,8 +106,8 @@ inline std::string exeDir() {
     return slash == std::string::npos ? std::string(".") : p.substr(0, slash);
 }
 
-// First <exe> executable on $PATH, or "" — shared by findStockfish and
-// llm.h's findCurl.
+// First <exe> executable on $PATH, or "" — shared by findStockfish and any
+// PATH lookup.
 inline std::string pathLookup(const std::string& exe) {
     const char* path = std::getenv("PATH");
     std::string paths = path ? path : "";

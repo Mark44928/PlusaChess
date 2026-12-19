@@ -36,8 +36,8 @@ struct Bot {
     int chatPct;
 };
 
-inline constexpr int kBotCount = 8;
-inline constexpr int kDefaultBot = 7;  // Nox: keep full-strength default
+inline constexpr int kBotCount = 15;
+inline constexpr int kDefaultBot = 14;  // Nox: keep full-strength default
 
 inline const Bot& botAt(int i) {
     static const char* kFibReactions[] = {"uh", "fib fib fib?", "oops"};
@@ -46,6 +46,8 @@ inline const Bot& botAt(int i) {
     static const char* kJakeOwn[] = {"jake did it!", "ok"};
     static const char* kKramReactions[] = {"good", "hmm", "interesting"};
     static const char* kKramOwn[] = {"kram thinks", "yes"};
+    static const char* kJackyReactions[] = {"woah", "ok!", "hmm"};
+    static const char* kJackyOwn[] = {"jacky got this", "sure"};
     static const char* kGuxReactions[] = {"nice move", "ok", "hmm"};
     static const char* kGuxOwn[] = {"gux likes this", "sure"};
     static const char* kRokidReactions[] = {"solid", "sharp", "hmm"};
@@ -56,6 +58,18 @@ inline const Bot& botAt(int i) {
     static const char* kHetrasOwn[] = {"hetras concurs", "yes"};
     static const char* kNoxReactions[] = {"...", "...", "..."};
     static const char* kNoxOwn[] = {"...", "..."};
+    static const char* kOroReactions[] = {"clean", "ok", "nice"};
+    static const char* kOroOwn[] = {"oro holds", "yes"};
+    static const char* kPyxReactions[] = {"sharp", "good", "hmm"};
+    static const char* kPyxOwn[] = {"pyx sees it", "ok"};
+    static const char* kSableReactions[] = {"strong", "careful", "interesting"};
+    static const char* kSableOwn[] = {"sable concurs", "yes"};
+    static const char* kTarnReactions[] = {"impressive", "solid", "hm"};
+    static const char* kTarnOwn[] = {"tarn agrees", "fine"};
+    static const char* kValeReactions[] = {"excellent", "not bad", "hmm"};
+    static const char* kValeOwn[] = {"vale approves", "ok"};
+    static const char* kRuneReactions[] = {"flawless", "precision", "..."};
+    static const char* kRuneOwn[] = {"rune concurs", "..."};
     static const Bot kBots[kBotCount] = {
         {"Fib", 0, true, 0, 0, 0, false, 1, 16, 0,
          "always dumb - pure random legal moves",
@@ -66,6 +80,9 @@ inline const Bot& botAt(int i) {
         {"Kram", 200, false, 1, 250, 0, false, 1, 16, 30,
          "shallow Stockfish, blunders often",
          "kram here.", kKramReactions, 3, kKramOwn, 2, "kram wins", "well played", "draw is fine", 50},
+        {"Jacky", 350, false, 1, 230, 0, false, 1, 16, 40,
+         "beginner plus - shallow Stockfish, blunders often",
+         "jacky here!", kJackyReactions, 3, kJackyOwn, 2, "jacky wins?!", "gg well played", "draw ok", 55},
         {"Gux", 500, false, 2, 300, 0, false, 1, 16, 12,
          "casual club level",
          "let's play.", kGuxReactions, 3, kGuxOwn, 2, "gux wins!", "good game", "fair draw", 40},
@@ -78,6 +95,24 @@ inline const Bot& botAt(int i) {
         {"Hetras", 2000, false, 0, 800, 20, true, 1, 16, 0,
          "expert strength - UCI_Elo 2000",
          "expect precision.", kHetrasReactions, 3, kHetrasOwn, 2, "hetras wins", "magnificent", "drawn", 15},
+        {"Oro", 2100, false, 0, 900, 20, true, 1, 16, 0,
+         "club champion - UCI_Elo 2100",
+         "oro is ready.", kOroReactions, 3, kOroOwn, 2, "oro wins", "good game", "fair draw", 12},
+        {"Pyx", 2300, false, 0, 1100, 20, true, 1, 16, 0,
+         "strong club - UCI_Elo 2300",
+         "pyx at your service.", kPyxReactions, 3, kPyxOwn, 2, "pyx wins", "well played", "draw ok", 10},
+        {"Sable", 2500, false, 0, 1300, 20, true, 1, 16, 0,
+         "master candidate - UCI_Elo 2500",
+         "sable watching.", kSableReactions, 3, kSableOwn, 2, "sable wins", "excellent game", "a draw it is", 8},
+        {"Tarn", 2700, false, 0, 1500, 20, true, 1, 16, 0,
+         "international master - UCI_Elo 2700",
+         "tarn awaits.", kTarnReactions, 3, kTarnOwn, 2, "tarn wins", "magnificent", "drawn", 6},
+        {"Vale", 2900, false, 0, 1700, 20, true, 1, 16, 0,
+         "grandmaster level - UCI_Elo 2900",
+         "vale is focused.", kValeReactions, 3, kValeOwn, 2, "vale wins", "superb", "draw ok", 5},
+        {"Rune", 3100, false, 0, 1900, 20, true, 1, 16, 0,
+         "super grandmaster - UCI_Elo 3100",
+         "rune calculates.", kRuneReactions, 3, kRuneOwn, 2, "rune wins", "brilliant", "drawn", 4},
         {"Nox", 3200, false, 0, 3000, 20, false, 4, 64, 0,
          "Stockfish at maximum strength",
          "...", kNoxReactions, 3, kNoxOwn, 2, "...", "...", "...", 3},
@@ -90,7 +125,7 @@ inline const Bot& botAt(int i) {
 inline const char* botEloText(const Bot& b) {
     static const char* kMax = "max";
     if (b.random) return "Elo 0 (random)";
-    if (b.elo >= 3000) return kMax;
+    if (b.elo >= 3200) return kMax;
     static thread_local char buf[16];
     std::snprintf(buf, sizeof buf, "Elo %d", b.elo);
     return buf;
