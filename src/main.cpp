@@ -162,8 +162,9 @@ const char* const kHelpText =
     "  m menu (game over)   q quit (asks mid-game)   ? or F1 this help\n"
     "\n"
     "Overlays: j/k up/down, PgUp/PgDn scroll, Esc closes (any key\n"
-    "closes help/PGN/FEN). Settings: t theme, v flip (Play on Person),\n"
-    "d engine level, c side (White/Black); Esc closes\n"
+    "closes help/PGN/FEN). Settings keys: [t] theme, [v] flip (Play\n"
+    "on Person), [d] engine level, [c] side (White/Black); [Esc] or\n"
+    "any other key closes\n"
     "\n"
     "Board colors\n"
     "  White block cursor   Yellow selected   Cyan dot target\n"
@@ -320,8 +321,9 @@ int main(int argc, char** argv) {
                 << "  j/k, PgUp/PgDn    browse the analysis lists\n"
                 << "  ? or F1           help     r restart   q quit (asks mid-game)\n"
                 << "\n"
-                << "Settings (s at the menu): t theme, v flip, d engine level\n"
-                << "  (Easy/Normal/Hard), c play as White/Black vs Stockfish.\n";
+                << "Settings (s at the menu): [t] theme, [v] flip, [d] engine\n"
+                << "  level (Easy/Normal/Hard), [c] play as White/Black vs Stockfish;\n"
+                << "  [Esc] or any other key closes.\n";
             return 0;
         }
     }
@@ -1135,10 +1137,16 @@ int main(int argc, char** argv) {
             });
         } else if (overlay == Overlay::Settings) {
             Elements slines;
+            auto pad = [](std::string s, size_t w) {
+                if (s.size() < w) s.append(w - s.size(), ' ');
+                return s;
+            };
             slines.push_back(text("Settings") | bold | color(Color::YellowLight));
             slines.push_back(separator());
-            slines.push_back(text("  Board theme:   t  cycle (persists across restarts)"));
-            slines.push_back(text("  swatches:  light   dark   last move   capture") | dim);
+            const BoardTheme& curTheme = themeAt(themeIdx);
+            slines.push_back(text("  [t]  Board theme  " + pad(curTheme.name, 8) +
+                                  "  cycle (saved across restarts)"));
+            slines.push_back(text("       swatches:  light · dark · last move · capture") | dim);
             // One preview row per theme: six solid swatches in that theme's
             // own colors, so the palette is visible before it is chosen.
             for (int i = 0; i < kThemeCount; i++) {
@@ -1157,17 +1165,19 @@ int main(int argc, char** argv) {
             }
             slines.push_back(separator());
             const SfLevel& lvl = sfLevelAt(difficultyIdx);
-            slines.push_back(text(std::string("  Flip board:   ") +
-                                  (boardFlipped ? "on " : "off") +
-                                  "      v  toggle (Play on Person)"));
-            slines.push_back(text(std::string("  Engine level: ") + lvl.name +
-                                  " (skill " + std::to_string(lvl.skill) + ", " +
-                                  std::to_string(lvl.moveTimeMs) +
-                                  " ms)   d  cycle (Easy/Normal/Hard)"));
-            slines.push_back(text(std::string("  Play as:      ") + sideName(humanSide) +
-                                  "   c  toggle (vs Stockfish / Blindfold)"));
-            slines.push_back(text("Esc: close (t v d c act; any other key closes)") | dim);
-            body = vbox(std::move(slines));
+            slines.push_back(text("  [v]  Flip board   " + pad(boardFlipped ? "on" : "off", 8) +
+                                  "  Play on Person"));
+            slines.push_back(text("  [d]  Engine level " + pad(lvl.name, 8) + "  skill " +
+                                  std::to_string(lvl.skill) + ", " +
+                                  std::to_string(lvl.moveTimeMs) + " ms"));
+            slines.push_back(text("       cycles Easy / Normal / Hard") | dim);
+            slines.push_back(text("  [c]  Play as      " + pad(sideName(humanSide), 8) +
+                                  "  vs Stockfish / Blindfold"));
+            slines.push_back(separator());
+            slines.push_back(text("  [Esc] or any other key closes") | dim);
+            // Fixed width leaves one cell of padding inside the border on the
+            // longest row (the bordered vbox otherwise hugs its longest line).
+            body = vbox(std::move(slines)) | size(WIDTH, EQUAL, 62);
         } else if (overlay == Overlay::Pgn) {
             const std::string hint = copyHint.empty()
                 ? std::string("c: copy & close, any other key: close")

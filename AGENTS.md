@@ -208,6 +208,13 @@ Makefile
   preference; the in-game `v` stays P&P-only), `d` cycles engine difficulty
   (`sfLevelAt`: Easy/Normal/Hard), `c` toggles `humanSide` (White/Black vs
   Stockfish / Blindfold); Esc or any other key closes.
+  Display: bracketed keys `[t]`/`[v]`/`[d]`/`[c]` in one key column, values
+  padded to a fixed column, dim sub-lines for the theme swatch legend and
+  the difficulty cycle, separators between groups, and the footer
+  `[Esc] or any other key closes` - the same bracketed notation as the menu
+  and game-over footers, every line <= 64 cols so the bordered box keeps
+  margin (the old engine-level line ran into the border). `kHelpText` and
+  `--help` use the same `[t]`/`[v]`/`[d]`/`[c]`/`[Esc]` notation.
   Resign is NOT in Settings - in an active game `s` resigns again (and is
   busy-gated); `t`/`v` also stay as direct in-game shortcuts. The flip key
   must never be an a-h/1-8 move character - `f` once stole the f-file and
