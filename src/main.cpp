@@ -86,6 +86,32 @@ constexpr int kAnalysisPlyMs = 1200;
 
 std::string sideName(Side s) { return s == Side::White ? "White" : "Black"; }
 
+// Terminal cell width of app-generated strings (UTF-8 code points; braille
+// spinner glyphs count as one). shortcut: wide CJK glyphs count as one cell
+// too - all strings here are ASCII or the spinner, so it never matters.
+size_t textWidth(const std::string& s) {
+    size_t n = 0;
+    for (unsigned char c : s) if ((c & 0xC0) != 0x80) ++n;
+    return n;
+}
+
+// Truncate a UTF-8 string to at most `cols` cells, marking the cut with "...".
+std::string truncText(const std::string& s, size_t cols) {
+    if (textWidth(s) <= cols) return s;
+    if (cols <= 3) return std::string(cols, '.');
+    std::string out;
+    size_t used = 0;
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+        if (i + len > s.size() || used + 1 > cols - 3) break;
+        out.append(s, i, len);
+        i += len;
+        ++used;
+    }
+    return out + "...";
+}
+
 // Wrap text at `width` columns, preferring spaces (FEN fields) as break
 // points and hard-breaking unbroken tokens. Used so long FEN strings fit
 // the classic 80-column terminal.
@@ -411,7 +437,7 @@ int main(int argc, char** argv) {
             }
         }).detach();
     };
-    std::string copyHint;  // result line shown inside the PGN/FEN overlays
+    std::string copyHint;  // game-over banner copy result (current game over only)
     // Game-analysis overlay state (key A): the worker fills these, the
     // overlay renders them; selection/scroll mirror the ModelPick pattern.
     std::vector<analysis::Ply> analysisPlies;
@@ -454,6 +480,39 @@ int main(int argc, char** argv) {
             ai->phase = 2;
             ai->models = ok ? std::move(models) : std::vector<llm::Model>{};
             ai->err = ok ? std::string() : err;
+            if (ai->loopOpen) screenPtr->PostEvent(Event::Custom);
+        }).detach();
+    };
+
+    // Export PGN/FEN to the clipboard (c in the PGN/FEN overlay). The file
+    // write is instant; termux-clipboard-set can take seconds to wake
+    // Termux:API, so it runs on a worker with the busy spinner — feedback
+    // shows immediately and the TUI stays responsive. The result lands in
+    // the Custom handler (phase 4), never by blocking the event loop.
+    auto launchCopy = [&](const std::string& filename, const std::string& text,
+                          const std::string& what) {
+        std::string path, err;
+        if (!llm::saveExport(filename, text, path, err)) {
+            copyHint = err;
+            statusMsg = err;
+            moveError = true;
+            overlay = Overlay::None;
+            return;
+        }
+        copyHint.clear();
+        overlay = Overlay::None;  // the result is reported below, no ESC needed
+        ai->busy = true;
+        ai->phase = 4;
+        startHeartbeat();
+        statusMsg = "Copying " + what + " to clipboard...";
+        moveError = false;
+        std::thread([ai, screenPtr = &screen, path] {
+            const bool ok = llm::copyToClipboard(path);
+            std::lock_guard<std::mutex> lk(ai->mtx);
+            ai->done = true;
+            ai->phase = 4;
+            ai->text = ok ? std::string("copied to clipboard")
+                          : ("saved: " + llm::shortPath(path));
             if (ai->loopOpen) screenPtr->PostEvent(Event::Custom);
         }).detach();
     };
@@ -618,6 +677,7 @@ int main(int argc, char** argv) {
         inputBuf.clear();
         moveError = false;
         awaitingPromotion = false;
+        copyHint.clear();
     };
 
     // Wipe everything back to a fresh board in the current mode.
@@ -637,6 +697,7 @@ int main(int argc, char** argv) {
         moveError = false;
         awaitingPromotion = false;
         overlay = Overlay::None;
+        copyHint.clear();
         recordPosition();
         history.push_back(snapshotNow());
     };
@@ -744,6 +805,7 @@ int main(int argc, char** argv) {
 
     // Set status/result after a move: checkmate, stalemate, then automatic draws.
     auto postMoveStatus = [&]() {
+        copyHint.clear();  // a new position invalidates an old game-over copy note
         Side side = board.sideToMove();
         if (board.isCheckmate(side)) {
             gameOver = true;
@@ -1349,25 +1411,40 @@ int main(int argc, char** argv) {
             // of the static result line (it looked hung without this).
             footer = text(spin + statusMsg) | center | color(Color::CyanLight) | bold;
         } else if (gameOver) {
-            footer = text(resultStr + "   [r]ematch [m]enu [u]ndo [A]nalyse [q]uit") |
-                     center | color(Color::RedLight) | bold;
+            // Result lives in the GAME OVER banner above; here only the keys.
+            footer = vbox({
+                text("[r]ematch [m]enu [u]ndo [p]PGN [F]FEN [A]nalyse [q]uit") | center |
+                    color(Color::RedLight) | bold,
+                text("c inside PGN/FEN copies & closes") | center | dim,
+            });
         } else if (awaitingPromotion) {
             footer = text(statusMsg) | center | color(Color::YellowLight) | bold;
         } else {
-            Element state;
-            if (moveError) state = text(spin + statusMsg) | color(Color::RedLight) | bold;
-            else if (board.isCheck(stm)) state = text(spin + statusMsg) | color(Color::YellowLight) | bold;
-            else state = text(spin + statusMsg) | dim;
-            // Placeholder so cursor moves are discoverable without help.
-            Element input = inputBuf.empty()
-                                ? text(" arrows/e2e4_") | dim
-                                : text(inputBuf + "_") | color(Color::CyanLight);
-            // Two-line footer so nothing clips at the classic 80 columns.
-            Element statusLine = hbox({
-                text(" " + modeStr + " | Move " + std::to_string(board.fullmoveNumber()) + " | ") | dim,
-                state,
-                input,
-            });
+            // Keep the status line inside 80 columns: when the message plus
+            // the mode/input furniture is too wide, give the message its own
+            // full line (truncated). A bare hbox overlapped the prefix with
+            // the message (the quit prompt read "MoQuit this game? Press...").
+            const std::string prefix = " " + modeStr + " | Move " +
+                                       std::to_string(board.fullmoveNumber()) + " | ";
+            const std::string inputStr = inputBuf.empty() ? " arrows/e2e4_" : inputBuf + "_";
+            const std::string shown = spin + statusMsg;
+            constexpr size_t kFrameCols = 78;
+            auto stateEl = [&](const std::string& msg, bool clip) -> Element {
+                const std::string out = clip ? truncText(msg, kFrameCols) : msg;
+                if (moveError) return text(out) | color(Color::RedLight) | bold;
+                if (board.isCheck(stm)) return text(out) | color(Color::YellowLight) | bold;
+                return text(out) | dim;
+            };
+            auto inputEl = [&]() -> Element {
+                return inputBuf.empty() ? text(" arrows/e2e4_") | dim
+                                        : text(inputBuf + "_") | color(Color::CyanLight);
+            };
+            Element statusLine;
+            if (textWidth(prefix) + textWidth(shown) + textWidth(inputStr) <= kFrameCols) {
+                statusLine = hbox({text(prefix) | dim, stateEl(shown, false), inputEl()});
+            } else {
+                statusLine = vbox({stateEl(shown, true), hbox({text(prefix) | dim, inputEl()})});
+            }
             Element hintLine =
                 text(" [?]help [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") |
                 dim;
@@ -1444,6 +1521,12 @@ int main(int argc, char** argv) {
             }
             if (!done) return true;
             ai->busy = false;
+            if (phase == 4) {  // clipboard handoff finished on the worker
+                copyHint = text;
+                statusMsg = copyHint;
+                moveError = false;
+                return true;
+            }
             if (phase == 3) {
                 if (!err.empty()) {
                     statusMsg = "Analysis failed: " + err;
@@ -1685,17 +1768,19 @@ int main(int argc, char** argv) {
             }
             if ((overlay == Overlay::Pgn || overlay == Overlay::Fen) &&
                 event == Event::Character('c')) {
-                copyHint = llm::exportText(
-                    overlay == Overlay::Pgn ? "last.pgn" : "last.fen",
-                    overlay == Overlay::Pgn ? buildPgnDoc() : board.fullFen());
-                // Close right away: a lone ESC after the blocking clipboard
-                // call can be swallowed by FTXUI's escape parser (it pairs
-                // with the next key), so the copy flow must never need it.
-                statusMsg = copyHint;
-                overlay = Overlay::None;
+                if (ai->busy) {
+                    copyHint = "Still busy - try c again in a moment.";
+                    return true;
+                }
+                if (overlay == Overlay::Pgn)
+                    launchCopy("last.pgn", buildPgnDoc(), "PGN");
+                else
+                    launchCopy("last.fen", board.fullFen(), "FEN");
                 return true;
             }
             // Help / PGN / FEN: any key closes the overlay.
+            if (overlay == Overlay::Pgn || overlay == Overlay::Fen)
+                copyHint.clear();  // clear a busy note; keep a finished copy result
             overlay = Overlay::None;
             return true;
         }
@@ -1791,6 +1876,27 @@ int main(int argc, char** argv) {
         if (event == Event::Character('l')) { fenBuf.clear(); overlay = Overlay::LoadFen; return true; }
         if (event == Event::Character('u')) { undo(); return true; }
         if (event == Event::Character('U')) { redo(); return true; }
+        // Flip and theme are display preferences: keep them live on game over
+        // too (they used to fall through to the game-over guard and vanish).
+        // Key 'v', NOT 'f' - 'f' is a move character (f2f3 used to lose its f).
+        if (event == Event::Character('v')) {
+            if (mode == Mode::PassAndPlay) {
+                boardFlipped = !boardFlipped;
+                statusMsg = boardFlipped ? "Board flipped - Black at the bottom."
+                                         : "Board upright - White at the bottom.";
+            } else {
+                statusMsg = "Flip is for Play on Person.";
+            }
+            moveError = false;
+            return true;
+        }
+        if (event == Event::Character('t')) {
+            themeIdx = (themeIdx + 1) % kThemeCount;
+            saveTheme(themeIdx);
+            statusMsg = std::string("Board theme: ") + themeAt(themeIdx).name;
+            moveError = false;
+            return true;
+        }
 
         // --- Game over ------------------------------------------------------
         if (gameOver) {
@@ -1835,28 +1941,7 @@ int main(int argc, char** argv) {
             return true;
         }
 
-        // Flip: mirror the board for the second player (Play on Person).
-        // Key 'v', NOT 'f' - 'f' is a move character and stealing it broke
-        // every typed f-file move (f2f3 became "23").
-        if (event == Event::Character('v')) {
-            if (mode == Mode::PassAndPlay) {
-                boardFlipped = !boardFlipped;
-                statusMsg = boardFlipped ? "Board flipped - Black at the bottom."
-                                         : "Board upright - White at the bottom.";
-            } else {
-                statusMsg = "Flip is for Play on Person.";
-            }
-            moveError = false;
-            return true;
-        }
-        // Theme: cycle the board palette (persisted).
-        if (event == Event::Character('t')) {
-            themeIdx = (themeIdx + 1) % kThemeCount;
-            saveTheme(themeIdx);
-            statusMsg = std::string("Board theme: ") + themeAt(themeIdx).name;
-            moveError = false;
-            return true;
-        }
+        // (v flip and t theme live above, before the game-over guard.)
 
         // Blindfold has no visible board: arrows would be invisible.
         if (blind && (event == Event::ArrowLeft || event == Event::ArrowRight ||

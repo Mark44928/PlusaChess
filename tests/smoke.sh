@@ -475,6 +475,21 @@ int main(int, char** argv) {
             while (std::getline(f, ln)) all += ln + "\n";
             assert(all == "hello\nworld\n");
         }
+        // shortPath keeps status lines inside 80 columns ($HOME -> ~), and
+        // saveExport splits the instant file write from the slow clipboard
+        // step the TUI now runs on a worker thread.
+        assert(shortPath(cacheHome + "/.cache/plusachess/last.pgn") ==
+               "~/.cache/plusachess/last.pgn");
+        assert(shortPath("/opt/elsewhere/x") == "/opt/elsewhere/x");
+        std::string sp, se;
+        assert(saveExport("split.test", "one\ntwo\n", sp, se));
+        assert(sp == cacheDir() + "/split.test");
+        {
+            std::ifstream f(sp);
+            std::string all, ln;
+            while (std::getline(f, ln)) all += ln + "\n";
+            assert(all == "one\ntwo\n");
+        }
     }
 
     // --- Analysis core (pure math; published formulas pinned) -------------

@@ -148,14 +148,33 @@ Makefile
   screen can die. Results apply on the main thread; keys that would race a
   pending result (`r`/`u`/`U`/`l`/`s`/`1`/`2`/`3`) are swallowed while busy.
   PGN/FEN overlays render unbordered so terminal selection copies clean
-  text; `c` exports via `llm::exportText` — clipboard through
-  `termux-clipboard-set` when present, else a file in the cache dir.
-  Copy closes the overlay at once and shows the result in the status
-  line (game over: inside the GAME OVER banner, since the status line
-  is hidden there). Gotcha: a lone ESC after the blocking `std::system`
-  clipboard call gets swallowed by FTXUI's escape parser (it pairs with
-  the next key as Alt+key and the 50 ms Timeout flush does not recover
-  it) - the copy flow must never depend on ESC.
+  text; `c` exports: the file write is instant (`llm::saveExport`), the
+  clipboard handoff runs on a detached worker (`llm::copyToClipboard` wraps
+  `timeout 15 termux-clipboard-set`, which takes 3-9 s to wake Termux:API on
+  Android) so the TUI keeps rendering the busy spinner and stays responsive.
+  The worker rides the ai protocol as phase 4 (`launchCopy` sets busy +
+  status "Copying PGN to clipboard..."; the Custom handler clears busy and
+  sets `copyHint`/`statusMsg` to `copied to clipboard` or
+  `saved: ~/.cache/plusachess/last.pgn` via `llm::shortPath`, so the line
+  fits 80 columns). Copy closes the overlay at once and reports in the
+  status line (game over: inside the GAME OVER banner, since the status
+  line is hidden there). `copyHint` is cleared by `postMoveStatus`,
+  `restore`, `resetGameState` and PGN/FEN overlay close, so a mid-game copy
+  never leaks into a later game-over banner. Gotcha: a lone ESC after a
+  blocking `std::system` clipboard call gets swallowed by FTXUI's escape
+  parser (it pairs with the next key as Alt+key and the 50 ms Timeout flush
+  does not recover it) - the copy flow must never depend on ESC.
+- Game-over screen: the GAME OVER banner carries the result (and the copy
+  note); the footer lists `[r]ematch [m]enu [u]ndo [p]PGN [F]FEN [A]nalyse
+  [q]uit` plus a dim "c inside PGN/FEN copies & closes" line (do NOT repeat
+  the result in the footer - it used to be duplicated). `p`/`F` work on
+  game over (`p`/`F` clear copyHint on open). `v` flip and `t` theme sit
+  before the game-over guard so they keep working on game over.
+- Status line overflow: the in-game footer must never exceed ~78 columns.
+  When prefix + status + input hint don't fit, the message gets its own
+  full line (truncated with `truncText`); a bare FTXUI hbox overlapped the
+  prefix with the message (the quit prompt read "MoQuit this game? Press
+  ..."). `textWidth` counts UTF-8 code points (braille spinner = 1 cell).
 - Game analysis (`src/analysis.h`, keys `A` any time / `a` on game over
   only — lowercase `a` must stay an a-file move character during play,
   shared gating via `tryAnalyse()`): Chess.com-style review computed

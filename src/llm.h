@@ -549,18 +549,54 @@ inline bool saveCachedModels(const std::vector<Model>& models) {
     return static_cast<bool>(f);
 }
 
-// Write text into the cache dir and, on Termux with termux-api, push it
-// straight to the clipboard. Returns a one-line status for the overlay:
-// clipboard success beats the file path.
-inline std::string exportText(const std::string& filename, const std::string& text) {
-    if (!makeCacheDirs()) return "cannot locate a cache dir";
-    const std::string path = cacheDir() + "/" + filename;
-    std::ofstream f(path, std::ios::trunc);
-    if (!f) return "cannot write " + path;
+// Short display form for status lines: $HOME -> ~ so 80-column frames fit
+// (a full /data/data/com.termux/files/home/.cache/... path clips the hint).
+inline std::string shortPath(const std::string& path) {
+    const char* home = std::getenv("HOME");
+    if (home && *home) {
+        const std::string h(home);
+        if (path.compare(0, h.size(), h) == 0 &&
+            (path.size() == h.size() || path[h.size()] == '/'))
+            return "~" + path.substr(h.size());
+    }
+    return path;
+}
+
+// Save `text` into <cache>/<filename>. False (with errOut) when the cache
+// dir or file cannot be written. The write is instant; the clipboard is not.
+inline bool saveExport(const std::string& filename, const std::string& text,
+                       std::string& pathOut, std::string& errOut) {
+    if (!makeCacheDirs()) {
+        errOut = "cannot locate a cache dir";
+        return false;
+    }
+    pathOut = cacheDir() + "/" + filename;
+    std::ofstream f(pathOut, std::ios::trunc);
+    if (!f) {
+        errOut = "cannot write " + shortPath(pathOut);
+        return false;
+    }
     f << text;
-    f.close();
-    if (std::system(("termux-clipboard-set < '" + path + "' 2>/dev/null").c_str()) == 0)
-        return "copied to clipboard";
+    if (!f) {
+        errOut = "cannot write " + shortPath(pathOut);
+        return false;
+    }
+    return true;
+}
+
+// Blocking: hand the saved file to termux-api's clipboard tool. Call it off
+// the UI thread — termux-clipboard-set wakes the Termux:API app and takes
+// seconds on Android (measured 3-9 s here), which used to freeze the TUI.
+// Bounded by `timeout` so a wedged Termux:API can't keep a worker alive.
+inline bool copyToClipboard(const std::string& path) {
+    return std::system(("timeout 15 termux-clipboard-set < '" + path + "' 2>/dev/null").c_str()) == 0;
+}
+
+// Synchronous convenience wrapper: write + clipboard, one-line status.
+inline std::string exportText(const std::string& filename, const std::string& text) {
+    std::string path, err;
+    if (!saveExport(filename, text, path, err)) return err;
+    if (copyToClipboard(path)) return "copied to clipboard";
     return "saved: " + path;
 }
 

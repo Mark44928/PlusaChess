@@ -54,10 +54,13 @@ opponent — Stockfish.
 - **FEN import/export** (`l` loads a position, `F` shows the full six-field FEN)
 - **PGN export** (`p` shows a standards-formatted PGN with headers and result)
 - **Clean copying** — the PGN/FEN overlays carry no border, so terminal
-  selection copies plain text; `c` copies directly (clipboard on
-  Termux with termux-api, otherwise a cache file), closes the overlay and
-  shows the result
-- Check, checkmate, stalemate detection; game-over screen with rematch
+  selection copies plain text; `c` copies directly (clipboard on Termux with
+  termux-api, otherwise `~/.cache/plusachess/last.pgn`). The overlay closes at
+  once and a spinner shows "Copying PGN to clipboard..." while the clipboard
+  tool wakes up — the UI stays responsive, and the result lands in the status
+  line (or the GAME OVER banner) as `copied to clipboard` / `saved: ~/...`
+- Check, checkmate, stalemate detection; game-over screen with rematch, menu,
+  undo, PGN/FEN, analyse and quit
 - Castling, en passant, and pawn promotion with piece choice (underpromotion)
 - Draws: insufficient material, threefold repetition, fifty-move rule (declared automatically)
 - In-app help overlay (`?` or `F1`)
@@ -177,9 +180,13 @@ The board highlights:
   headers and SAN movetext. These two overlays render unbordered, so terminal
   selection copies plain text. Press `c` to copy directly: clipboard on
   Termux with termux-api, otherwise a file under `~/.cache/plusachess/`
-  (`last.pgn` / `last.fen`). The overlay closes after copying and the
-  result shows in the status line - on the game-over screen, in the
-  GAME OVER banner.
+  (`last.pgn` / `last.fen`). Copying is non-blocking: the overlay closes at
+  once, a spinner shows "Copying ... to clipboard..." (Termux:API can take a
+  few seconds to wake), and the result shows as `copied to clipboard` or
+  `saved: ~/.cache/plusachess/last.pgn` in the status line - on the
+  game-over screen, in the GAME OVER banner. On game over the footer lists
+  every key that still works: `[r]ematch [m]enu [u]ndo [p]PGN [F]FEN
+  [A]nalyse [q]uit`.
 
 ## Rules & Engine
 

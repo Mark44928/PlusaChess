@@ -1,5 +1,8 @@
 # PlusaChess Makefile — For Termux and Linux
 # Portable: standard Linux defaults, Termux honored via $PREFIX / $TMPDIR
+# -include $(DEP) pulls object rules in before `all`, so a bare `make` would
+# otherwise aim at src/main.o; pin the default goal to the binary.
+.DEFAULT_GOAL := all
 CXX ?= clang++
 CXXFLAGS := -Wall -Wextra -O2 -std=c++17 -MMD -MP -Ithird_party
 LDFLAGS := -lpthread
