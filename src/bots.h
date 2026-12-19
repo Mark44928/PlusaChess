@@ -36,8 +36,8 @@ struct Bot {
     int chatPct;
 };
 
-inline constexpr int kBotCount = 15;
-inline constexpr int kDefaultBot = 14;  // Nox: keep full-strength default
+inline constexpr int kBotCount = 21;
+inline constexpr int kDefaultBot = 20;  // Nox: keep full-strength default
 
 inline const Bot& botAt(int i) {
     static const char* kFibReactions[] = {"uh", "fib fib fib?", "oops"};
@@ -58,6 +58,18 @@ inline const Bot& botAt(int i) {
     static const char* kHetrasOwn[] = {"hetras concurs", "yes"};
     static const char* kNoxReactions[] = {"...", "...", "..."};
     static const char* kNoxOwn[] = {"...", "..."};
+    static const char* kAnnyReactions[] = {"haha", "wild", "no way"};
+    static const char* kAnnyOwn[] = {"mum's openings", "dad's style"};
+    static const char* kRittyReactions[] = {"ALIEN!", "chest thump", "my legacy"};
+    static const char* kRittyOwn[] = {"alien gambit", "martian next"};
+    static const char* kMevyReactions[] = {"rook!", "nice", "hope chess"};
+    static const char* kMevyOwn[] = {"queen's gambit time", "botez gambit?"};
+    static const char* kRosyReactions[] = {"oh no", "stafford!", "calm down"};
+    static const char* kRosyOwn[] = {"london again", "natural move"};
+    static const char* kHikuReactions[] = {"bongcloud", "literally don't care", "ez"};
+    static const char* kHikuOwn[] = {"speed run", "adoption time"};
+    static const char* kMageyReactions[] = {"merciless", "...", "normal person"};
+    static const char* kMageyOwn[] = {"unpleasant moves", "counterattack"};
     static const char* kOroReactions[] = {"clean", "ok", "nice"};
     static const char* kOroOwn[] = {"oro holds", "yes"};
     static const char* kPyxReactions[] = {"sharp", "good", "hmm"};
@@ -98,15 +110,33 @@ inline const Bot& botAt(int i) {
         {"Oro", 2100, false, 0, 900, 20, true, 1, 16, 0,
          "club champion - UCI_Elo 2100",
          "oro is ready.", kOroReactions, 3, kOroOwn, 2, "oro wins", "good game", "fair draw", 12},
+        {"Anny", 2150, false, 2, 400, 20, true, 1, 16, 15,
+         "WFM streamer - mum's openings dad's style",
+         "mum's openings dad's style.", kAnnyReactions, 3, kAnnyOwn, 2, "anny wins aggressive", "gg wholesome", "fun draw", 65},
+        {"Ritty", 2200, false, 1, 350, 20, true, 1, 16, 20,
+         "CM streamer - Alien Gambit showman",
+         "Alien gambit my gambit my legacy.", kRittyReactions, 3, kRittyOwn, 2, "MY GAMBIT MY LEGACY", "bamboozled gg", "aliens draw", 75},
         {"Pyx", 2300, false, 0, 1100, 20, true, 1, 16, 0,
          "strong club - UCI_Elo 2300",
          "pyx at your service.", kPyxReactions, 3, kPyxOwn, 2, "pyx wins", "well played", "draw ok", 10},
+        {"Mevy", 2400, false, 3, 500, 20, true, 1, 16, 15,
+         "IM teacher - sacrificed the roooookkk meme",
+         "queen's gambit time.", kMevyReactions, 3, kMevyOwn, 2, "AND HE SACRIFICED THE ROOOOOKKK", "hope chess gg", "draw accepted", 60},
+        {"Rosy", 2423, false, 3, 600, 20, true, 1, 16, 5,
+         "IM calm traps - Stafford Gambit London Oh no",
+         "oh no my queen.", kRosyReactions, 3, kRosyOwn, 2, "oh no my queen wins", "natural move gg", "calm draw", 40},
         {"Sable", 2500, false, 0, 1300, 20, true, 1, 16, 0,
          "master candidate - UCI_Elo 2500",
          "sable watching.", kSableReactions, 3, kSableOwn, 2, "sable wins", "excellent game", "a draw it is", 8},
         {"Tarn", 2700, false, 0, 1500, 20, true, 1, 16, 0,
          "international master - UCI_Elo 2700",
          "tarn awaits.", kTarnReactions, 3, kTarnOwn, 2, "tarn wins", "magnificent", "drawn", 6},
+        {"Hiku", 2792, false, 2, 450, 20, true, 1, 16, 20,
+         "GM blitz king - Bongcloud troll don't care",
+         "literally don't care.", kHikuReactions, 3, kHikuOwn, 2, "ADOPTED GG", "ez gg", "speedrun draw", 25},
+        {"Magey", 2882, false, 4, 1200, 20, true, 1, 16, 0,
+         "GOAT world champion - merciless unpleasant moves",
+         "be merciless.", kMageyReactions, 3, kMageyOwn, 2, "MERCILESS WIN", "normal person gg", "balance draw", 5},
         {"Vale", 2900, false, 0, 1700, 20, true, 1, 16, 0,
          "grandmaster level - UCI_Elo 2900",
          "vale is focused.", kValeReactions, 3, kValeOwn, 2, "vale wins", "superb", "draw ok", 5},

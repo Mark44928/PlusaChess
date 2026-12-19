@@ -94,7 +94,12 @@ Makefile
   menu with `[d]` opening `Overlay::BotPick`; Enter saves the choice to
   `~/.config/plusachess/bot.txt`, Esc cancels) replaces the old
   Easy/Normal/Hard levels:
-  fifteen named opponents Fib (random, engine-free) .. Nox (maximum strength).
+  twenty-one named opponents Fib (random, engine-free) .. Nox (maximum strength),
+  six of them streamer clones (Anny Cramling, Ritty Alien, Mevy Gotham, Rosy
+  Rosen, Hiku Nakamura, Magey Carlsen); Ritty always opens the Alien Gambit
+  (e4 d4 Nc3 Nxe4 Ng5 Nxf7) whenever it plays White, and the other clones
+  play their signatures as White too (Mevy Queen's Gambit, Rosy London,
+  Hiku Bongcloud, Anny 1.d4).
   Each bot talks Chess.com-style (bot chat: intro at game start, reactions to
   player moves, comments on its own moves, end lines on checkmate/draw;
   chatPct is the per-move chance — weak bots chatty, Nox 3% and mostly

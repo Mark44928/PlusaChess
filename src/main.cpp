@@ -872,6 +872,37 @@ int main(int argc, char** argv) {
         std::vector<Move> legal = board.legalMoves();
         if (legal.empty()) return;
         const Bot& bot = botAt(botIdx);
+        std::vector<const char*> bk;
+        int maxSteps = 0;
+        if (bot.name == std::string("Ritty")) {
+            bk = {"e2e4", "d2d4", "b1c3", "c3e4", "e4g5", "g5f7"};
+            maxSteps = 6;
+        } else if (bot.name == std::string("Mevy")) {
+            bk = {"d2d4", "c2c4"};
+            maxSteps = 2;
+        } else if (bot.name == std::string("Rosy")) {
+            bk = {"d2d4", "c1f4", "e2e3"};
+            maxSteps = 3;
+        } else if (bot.name == std::string("Hiku")) {
+            bk = {"f2f3", "e1f2"};
+            maxSteps = 2;
+        } else if (bot.name == std::string("Anny")) {
+            bk = {"d2d4"};
+            maxSteps = 1;
+        }
+        if (!bk.empty() && board.sideToMove() == Side::White &&
+            static_cast<int>(sans.size()) <= 2 * (maxSteps - 1) &&
+            sans.size() % 2 == 0) {
+            const int step = static_cast<int>(sans.size() / 2);
+            if (step >= 0 && step < maxSteps) {
+                Move bm{{-1, -1}, {-1, -1}};
+                if (matchUciMove(bk[step], board.legalMoves(), bm) &&
+                    bm.from.row >= 0) {
+                    commitMove(bm);
+                    return;
+                }
+            }
+        }
         static std::mt19937 rng((std::random_device())());
         auto randomLegal = [&]() -> Move {
             std::uniform_int_distribution<size_t> pick(0, legal.size() - 1);
@@ -950,6 +981,38 @@ int main(int argc, char** argv) {
         };
         if (o.kind == 0) {
             const Bot& bot = botAt(o.botIdx);
+            std::vector<const char*> bk;
+            int maxSteps = 0;
+            if (bot.name == std::string("Ritty")) {
+                bk = {"e2e4", "d2d4", "b1c3", "c3e4", "e4g5", "g5f7"};
+                maxSteps = 6;
+            } else if (bot.name == std::string("Mevy")) {
+                bk = {"d2d4", "c2c4"};
+                maxSteps = 2;
+            } else if (bot.name == std::string("Rosy")) {
+                bk = {"d2d4", "c1f4", "e2e3"};
+                maxSteps = 3;
+            } else if (bot.name == std::string("Hiku")) {
+                bk = {"f2f3", "e1f2"};
+                maxSteps = 2;
+            } else if (bot.name == std::string("Anny")) {
+                bk = {"d2d4"};
+                maxSteps = 1;
+            }
+            if (!bk.empty() && board.sideToMove() == Side::White &&
+                static_cast<int>(sans.size()) <= 2 * (maxSteps - 1) &&
+                sans.size() % 2 == 0) {
+                const int step = static_cast<int>(sans.size() / 2);
+                if (step >= 0 && step < maxSteps) {
+                    Move bm{{-1, -1}, {-1, -1}};
+                    if (matchUciMove(bk[step], board.legalMoves(), bm) &&
+                        bm.from.row >= 0) {
+                        commitMove(bm);
+                        maybeBattle();
+                        return;
+                    }
+                }
+            }
             if (bot.random ||
                 (bot.blunderPct > 0 &&
                  std::uniform_int_distribution<int>(1, 100)(brng) <= bot.blunderPct)) {

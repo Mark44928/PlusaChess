@@ -83,10 +83,10 @@ using namespace plusachess::llm;
 
 static Square sq(char file, char rank) { return {('8' - rank), (file - 'a')}; }
 
-// Bot roster sanity: fifteen named opponents, unique names, Elo ladder, the
+// Bot roster sanity: twenty-one named opponents, unique names, Elo ladder, the
 // random bot engine-free and Nox maximum strength.
 static void checkBots() {
-    assert(kBotCount == 15);
+    assert(kBotCount == 21);
     std::string names[kBotCount];
     for (int i = 0; i < kBotCount; ++i) names[i] = botAt(i).name;
     for (int i = 0; i < kBotCount; ++i)
