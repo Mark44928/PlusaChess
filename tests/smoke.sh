@@ -74,6 +74,7 @@ cat > "$TMPDIR/chess_test.cpp" << 'EOF'
 #include <string>
 #include <vector>
 #include "analysis.h"
+#include "bots.h"
 #include "chess.h"
 #include "llm.h"
 #include "uci.h"
@@ -81,6 +82,34 @@ using namespace plusachess;
 using namespace plusachess::llm;
 
 static Square sq(char file, char rank) { return {('8' - rank), (file - 'a')}; }
+
+// Bot roster sanity: eight named opponents, unique names, Elo ladder, the
+// random bot engine-free and Nox maximum strength.
+static void checkBots() {
+    assert(kBotCount == 8);
+    std::string names[kBotCount];
+    for (int i = 0; i < kBotCount; ++i) names[i] = botAt(i).name;
+    for (int i = 0; i < kBotCount; ++i)
+        for (int j = i + 1; j < kBotCount; ++j)
+            assert(names[i] != names[j]);
+    for (int i = 0; i < kBotCount - 1; ++i) assert(botAt(i).elo < botAt(i + 1).elo);
+    const Bot& fib = botAt(0);
+    assert(fib.random && fib.elo == 0 && !fib.eloLimit && fib.threads == 1);
+    assert(std::string(botEloText(fib)).find("Elo 0") == 0);
+    assert(fib.intro && fib.reactionN == 3 && fib.ownN == 2 && fib.chatPct == 80 &&
+           fib.winLine && fib.loseLine && fib.drawLine);
+    const Bot& nox = botAt(kBotCount - 1);
+    assert(nox.elo >= 3000 && nox.skill == 20 && !nox.eloLimit && nox.threads == 4 &&
+           nox.hashMb == 64 && nox.moveTimeMs >= 2000);
+    assert(std::string(botEloText(nox)) == "max");
+    assert(nox.chatPct == 3 && nox.intro);
+    const Bot& mastas = botAt(5);
+    assert(mastas.eloLimit && mastas.elo == 1500);
+    const Bot& hetras = botAt(6);
+    assert(hetras.eloLimit && hetras.elo == 2000);
+    assert(std::string(botEloText(hetras)) == "Elo 2000");
+    assert(botAt(kBotCount).name == fib.name);  // wrap-around
+}
 
 static Move findMove(const ChessBoard& b, const std::string& s) {
     Square from = sq(s[0], s[1]), to = sq(s[2], s[3]);
@@ -96,6 +125,7 @@ static void play(ChessBoard& b, const std::string& s) {
 }
 
 int main(int, char** argv) {
+    checkBots();
     // --- Basic board / move generation ---------------------------------
     ChessBoard b;
     std::string fen = b.fen();

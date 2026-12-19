@@ -18,23 +18,32 @@ opponent — Stockfish.
 - **Play on Person** — two humans alternate on the same terminal; `v` (or
   Settings via `s` at the menu) flips the board so each player sees their
   own pieces at the bottom
-- **vs Stockfish** — play the real engine over UCI with three difficulty
-  levels (Easy / Normal / Hard, picked in Settings; Hard is the full-strength
-  600 ms default) and as either colour. Rules come from the vendored
-  perft-verified [chess-library](https://github.com/Disservin/chess-library)
-  (MIT); the opponent is a real Stockfish binary, fetched with one command
-  (`make engine`) — any `stockfish` on your `PATH` or `$PLUSACHESS_STOCKFISH`
-  takes precedence. Play on Person works without any engine.
+- **Play a bot** — eight named opponents picked at the mode menu with [d]: Fib
+  (0 Elo, random), Jake (100), Kram (200), Gux (500), Rokid (1000), Mastas
+  (1500), Hetras (2000) and Nox (Stockfish at maximum strength). Elo numbers
+  are targets on Stockfish's own scale; play either colour. The seven engine
+  bots are Stockfish configurations over UCI — Skill Level, UCI_Elo, depth
+  caps and move time — through the real engine binary fetched with one
+  command (`make engine`) or any `stockfish` on `$PATH` /
+  `$PLUSACHESS_STOCKFISH`. Fib plays pure random legal moves and needs no
+  engine at all. Rules come from the vendored perft-verified
+  [chess-library](https://github.com/Disservin/chess-library) (MIT).
+  Play on Person works without any engine.
+- **Bot chat** — Chess.com-style: the bots talk through the game — intro at
+  start, reactions to your moves, comments on their own, end lines on
+  checkmate and draws — each line shown as `<Bot>: "..."` under the footer.
+  Weak bots are chatty (Fib speaks ~80% of turns); Nox mostly says "...".
+  Play on Person, online AI and analysis are unaffected.
 - **Hint** (`H`) — ask Stockfish for its preferred move in the current
   position; the suggested SAN move appears in the status line (full-strength
-  search, independent of the chosen difficulty)
+  search, independent of the chosen bot)
 - **vs online AI** — mode `[3]` lets a free LLM play Black through the
   keyless [Kilo gateway](https://kilo.ai/docs/gateway): pick any free model,
   no signup, no API key. Needs `curl` (200 requests/h anonymous cap). Model
   replies are untrusted prose — every move is re-validated against the
   legal-move list before it touches the board. The model's own words show
   in the status line after each move.
-- **Blindfold** — mode `[4]` plays Stockfish with the board hidden: type
+- **Blindfold** — mode `[4]` plays the chosen bot with the board hidden: type
   your moves, read the announcements, keep the position in your head. The
   move list stays visible — the training-wheels level of blindfold chess.
 - **Game analysis** (`A`) — a Chess.com-style review computed by the bundled
@@ -69,7 +78,7 @@ opponent — Stockfish.
 
 ```sh
 make        # build the binary
-make engine # fetch Stockfish (optional; the vs-mode opponent)
+make engine # fetch Stockfish (optional; the bot-mode opponent)
 make run    # build and run
 make check  # run smoke tests + syntax check
 ```
@@ -102,15 +111,16 @@ precedence — see [Rules & Engine](#rules--engine).
 On launch, pick a mode:
 
 - `[1]` Play on Person
-- `[2]` vs Stockfish (you play White by default — change side in Settings)
+- `[2]` Play a Bot (you play White by default — change side in Settings)
 - `[3]` Play with online AI (pick a free Kilo model)
-- `[4]` Blindfold (vs Stockfish, board hidden — type your moves)
-- `[s]` Settings (board theme with color previews, flip, engine level, side)
+- `[4]` Blindfold (board hidden — type your moves; same bots)
+- `[d]` Bots — pick the opponent: Fib 0 Elo .. Nox max
+- `[s]` Settings (board theme with color previews, flip, side)
 - `[q]` Quit
 
 A random tip shows under the menu; `?` opens help from there too. The menu
 always shows the `[s] Settings` line, and the chosen settings persist across
-sessions in `~/.config/plusachess/` (`theme.txt`, `level.txt`, `side.txt`).
+sessions in `~/.config/plusachess/` (`theme.txt`, `bot.txt`, `side.txt`).
 
 Settings keys (open with `s` at the menu):
 
@@ -118,8 +128,7 @@ Settings keys (open with `s` at the menu):
 |-----|--------|
 | `t` | Cycle board theme (previews shown per row) |
 | `v` | Toggle flip (Play on Person) |
-| `d` | Cycle engine level: Easy (skill 1, 250 ms) / Normal (8, 400 ms) / Hard (20, 600 ms) |
-| `c` | Toggle playing White or Black vs Stockfish / Blindfold |
+| `c` | Toggle playing White or Black vs the bot / Blindfold |
 | `Esc` | Close (any other key also closes) |
 
 ### Controls
@@ -141,7 +150,7 @@ Settings keys (open with `s` at the menu):
 | `m` | Back to the mode menu (on game over) |
 | `?` or `F1` | Help overlay |
 | `r` | Restart game |
-| `s` | Resign (in game); at the menu it opens Settings (theme, flip, engine level, side) |
+| `s` | Resign (in game); at the menu it opens Settings (theme, flip, bot, side) |
 | `v` | Flip the board (Play on Person) |
 | `t` | Cycle board theme (Blue / Green / Purple / Wood / Ocean / Slate / Night) |
 | `q` | Quit (asks first if a game with moves is in progress) |
@@ -198,20 +207,35 @@ anymore. The test suite pins perft(3) = 8902 through the adapter, so the
 rules are tested, not trusted.
 
 **The opponent** is a real Stockfish, spoken to over UCI as a separate
-process (`src/uci.h`). Settings picks the engine level — Easy (Skill Level 1,
-250 ms), Normal (8, 400 ms) or Hard (20, 600 ms, the default). Choosing Black
-in Settings makes the engine move first and flips the board so your pieces sit
-at the bottom; the PGN tags switch to `[White "Stockfish"]` / `[Black "Human"]`.
+process (`src/uci.h`), configured per bot in Settings (`src/bots.h`):
+
+| Bot | Elo target | How it plays |
+|-----|-----------|--------------|
+| Fib | 0 | pure random legal moves — no engine needed |
+| Jake | 100 | Skill 0, depth 1, blunders ~half the moves |
+| Kram | 200 | Skill 0, depth 1, blunders often |
+| Gux | 500 | Skill 0, depth 2, occasional blunders |
+| Rokid | 1000 | Skill 1, depth 4, short think |
+| Mastas | 1500 | `UCI_LimitStrength` + `UCI_Elo 1500` |
+| Hetras | 2000 | `UCI_LimitStrength` + `UCI_Elo 2000` |
+| Nox | maximum | Skill 20, full strength, 4 threads, 3 s/move |
+
+Elo numbers are targets on Stockfish's own scale (UCI_Elo is calibrated
+1320–3190; below that the bots lean on Skill Level, shallow depth, short
+move time and deliberate blunders) — treat the ladder as steps, not ratings.
+Choosing Black in Settings makes the engine move first and flips the board so
+your pieces sit at the bottom; the PGN tags switch to
+`[White "Human"]` / `[Black "<bot name>"]`.
 Engine output is untrusted: every `bestmove` is re-validated against the
 legal-move list before it touches the board, so a misbehaving engine cannot
 play an illegal move. If the engine is missing, fails to start, or dies
 mid-game, the game pauses with a status hint instead of inventing a move —
-Play on Person and every rules feature never need it.
+Play on Person, Fib and every rules feature never need it.
 
 **Hints** (key `H`, uppercase — lowercase `h` stays the h-file in typed moves)
 ask the engine for its preferred move in the current position and print the
 SAN suggestion in the status line. The hint always searches at full strength
-(Skill Level 20, 800 ms) and then restores the game level.
+(Skill Level 20, LimitStrength off, 800 ms) and then restores the chosen bot.
 
 ### Getting Stockfish
 

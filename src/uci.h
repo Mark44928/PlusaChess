@@ -244,13 +244,18 @@ public:
         return true;
     }
 
-    // position fen <fen> + go movetime <ms>; on success out holds the best
-    // move token ("e2e4" / "e7e8q"). False on "(none)" (no legal moves),
-    // timeout, or engine death — the caller then pauses with a status hint.
-    bool think(const std::string& fen, int movetimeMs, std::string& out) {
+    // position fen <fen> + go movetime <ms> [depth <d>]; on success out holds
+    // the best move token ("e2e4" / "e7e8q"). False on "(none)" (no legal
+    // moves), timeout, or engine death — the caller then pauses with a status
+    // hint. depth > 0 caps the search so weak bots cannot outthink their
+    // rating (the engine stops at whichever limit hits first).
+    bool think(const std::string& fen, int movetimeMs, std::string& out,
+               int depth = 0) {
         if (!running()) return false;
         if (!send("position fen " + fen)) return fail();
-        if (!send("go movetime " + std::to_string(movetimeMs))) return fail();
+        std::string go = "go movetime " + std::to_string(movetimeMs);
+        if (depth > 0) go += " depth " + std::to_string(depth);
+        if (!send(go)) return fail();
         auto end = std::chrono::steady_clock::now() +
                    std::chrono::milliseconds(movetimeMs + kThinkSlackMs);
         std::string line;

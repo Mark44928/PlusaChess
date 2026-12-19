@@ -20,7 +20,6 @@ make engine   # fetch Stockfish (optional; the vs-mode opponent)
 
 - **Compiler:** `clang++` (Termux default), C++17, `-Wall -Wextra -O2`
 - **RAM:** ~1.5 GB free on this device. FTXUI compile is heavy — use `-j2` max.
-- **TMPDIR:** always inject `TMPDIR=/data/data/com.termux/files/usr/tmp`.
 
 ## Layout
 
@@ -92,14 +91,23 @@ Makefile
   waiting for `readyok` — `ucinewgame` itself produces no reply, and reading
   without the isready froze every vs-Stockfish start for the 5 s timeout.
   `setOption(name, value)` sends setoption + isready/readyok and returns
-  false on a dead engine. Difficulty (Settings `d`, persisted in
-  `~/.config/plusachess/level.txt`) is Stockfish's `Skill Level` plus the
-  move budget: Easy 1/250 ms, Normal 8/400 ms, Hard 20/600 ms (Hard is the
-  default and reproduces the original full-strength opponent). `startNewGame`
-  applies it via `setOption("Skill Level", …)` BEFORE `ucinewgame`, after
-  restarting a dead engine. Online AI always plays Black (humanSide forced
-  White at pick).
-- Play as Black (vs Stockfish / Blindfold): `humanSide` in `main.cpp`,
+  false on a dead engine. The bot roster (`src/bots.h`, picked at the mode
+  menu with `[d]` opening `Overlay::BotPick`; Enter saves the choice to
+  `~/.config/plusachess/bot.txt`, Esc cancels) replaces the old
+  Easy/Normal/Hard levels:
+  eight named opponents Fib (random, engine-free) .. Nox (maximum strength).
+  Each bot talks Chess.com-style (bot chat: intro at game start, reactions to
+  player moves, comments on its own moves, end lines on checkmate/draw;
+  chatPct is the per-move chance — weak bots chatty, Nox 3% and mostly
+  ellipses).
+  `startNewGame` applies each bot's UCI options via `applyBotOptions`
+  (`UCI_LimitStrength` + `UCI_Elo` when the bot targets Elo, else `Skill
+  Level`, `Threads`, `Hash`, `MultiPV` 1) BEFORE `ucinewgame`, after
+  restarting a dead engine. `Stockfish::think(fen, ms, out, depth)` caps depth
+  for weak bots; blunder bots roll a random legal move before searching.
+  Fib never starts the engine, so it plays without Stockfish installed.
+  Online AI always plays Black (humanSide forced White at pick).
+- Play as Black (vs the bot / Blindfold): `humanSide` in `main.cpp`,
   toggled by Settings `c` and persisted in `~/.config/plusachess/side.txt`.
   The engine is the side that is NOT `humanSide`: `maybeAI` queues it when
   `board.sideToMove() != humanSide`, `startNewGame` sets
@@ -118,9 +126,10 @@ Makefile
   preferred move in the current position and prints `Hint: <san> (<uci>)` in
   the status line. Deferred via `pendingHint` + a Custom event exactly like
   `pendingAi` (status renders first); uses the main `engine` (starts it
-  lazily in P&P), always searches at Skill Level 20 / 800 ms and restores the
-  chosen difficulty afterwards; engine init failures report a status and no
-  move is touched. Works in Blindfold too (the hint is text).
+  lazily in P&P), always searches at full strength (LimitStrength off,
+  Skill Level 20 / 800 ms) and restores the chosen bot afterwards via
+  `applyBotOptions`; engine init failures report a status and no move is
+  touched. Works in Blindfold too (the hint is text).
 - Online AI mode (`src/llm.h`, menu `[3]`): a free LLM plays Black via the
   keyless Kilo gateway (OpenAI-compatible). Invariants: keyless means NO
   Authorization header ever (the gateway 401s unverifiable bearers); free
@@ -215,24 +224,23 @@ Makefile
   (each row previews the theme's six swatches: light/dark/last-move/capture,
   rendered with `bgcolor`),
   `v` toggles the flip (ungated at the menu - it is a display
-  preference; the in-game `v` stays P&P-only), `d` cycles engine difficulty
-  (`sfLevelAt`: Easy/Normal/Hard), `c` toggles `humanSide` (White/Black vs
-  Stockfish / Blindfold); Esc or any other key closes.
-  Display: bracketed keys `[t]`/`[v]`/`[d]`/`[c]` in one key column, values
-  padded to a fixed column, dim sub-lines for the theme swatch legend and
-  the difficulty cycle, separators between groups, and the footer
+  preference; the in-game `v` stays P&P-only), `c` toggles `humanSide` (White/Black vs
+  the bot / Blindfold); Esc or any other key closes.
+  Display: bracketed keys `[t]`/`[v]`/`[c]` in one key column, values
+  padded to a fixed column, dim sub-lines for the theme swatch legend,
+  separators between groups, and the footer
   `[Esc] or any other key closes` - the same bracketed notation as the menu
   and game-over footers, every line <= 64 cols so the bordered box keeps
   margin (the old engine-level line ran into the border). `kHelpText` and
-  `--help` use the same `[t]`/`[v]`/`[d]`/`[c]`/`[Esc]` notation.
+  `--help` use the same `[t]`/`[v]`/`[c]`/`[Esc]` notation.
   Resign is NOT in Settings - in an active game `s` resigns again (and is
   busy-gated); `t`/`v` also stay as direct in-game shortcuts. The flip key
   must never be an a-h/1-8 move character - `f` once stole the f-file and
   broke every typed move like f2f3. The menu
   footer always shows the `[s] Settings` line, and the chosen theme
   persists across sessions in `~/.config/plusachess/theme.txt` (`saveTheme`
-  on every cycle, `loadTheme` at startup); difficulty and side persist in
-  sibling `level.txt` and `side.txt` through the same `loadSettingInt` /
+  on every cycle, `loadTheme` at startup); the bot and side persist in
+  sibling `bot.txt` and `side.txt` through the same `loadSettingInt` /
   `saveSettingInt` helpers.
 - Quit guard: `q` mid-game (moves played, not game over) arms a
   confirmation - a second `q` exits, any other key disarms; the menu and

@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "analysis.h"
+#include "bots.h"
 #include "chess.h"
 #include "llm.h"
 #include "uci.h"
@@ -56,27 +57,10 @@ std::string spinGlyph(int frame) {
     return kSpin[frame % 10];
 }
 
-// Engine difficulty levels for vs Stockfish / Blindfold: Stockfish's own
-// Skill Level (0-20) plus the per-move search budget. Hard reproduces the
-// original full-strength 600 ms opponent, so the default behavior is kept.
-struct SfLevel {
-    const char* name;
-    int skill;
-    int moveTimeMs;
-};
-constexpr int kSfLevelCount = 3;
-constexpr int kDefaultSfLevel = 2;
-const SfLevel& sfLevelAt(int i) {
-    static const SfLevel kLevels[kSfLevelCount] = {
-        {"Easy",   1, 250},
-        {"Normal", 8, 400},
-        {"Hard",  20, 600},
-    };
-    return kLevels[i % kSfLevelCount];
-}
+// Named opponents live in bots.h (Fib .. Nox); Settings [d] cycles them.
 
 // Hint search budget (key H): a wider search than a normal engine move, so
-// the suggested move is worth trusting even on Easy difficulty settings.
+// the suggested move is worth trusting even against weak bots.
 constexpr int kHintMoveTimeMs = 800;
 
 // Analysis search budget (key A): depth cap plus a per-position movetime
@@ -163,7 +147,7 @@ const char* const kHelpText =
     "\n"
     "Overlays: j/k up/down, PgUp/PgDn scroll, Esc closes (any key\n"
     "closes help/PGN/FEN). Settings keys: [t] theme, [v] flip (Play\n"
-    "on Person), [d] engine level, [c] side (White/Black); [Esc] or\n"
+    "on Person), [c] side (White/Black); [Esc] or\n"
     "any other key closes\n"
     "\n"
     "Board colors\n"
@@ -171,7 +155,7 @@ const char* const kHelpText =
     "  Red king in check    last move / capture tints follow the theme\n";
 
 const char* const kMenuMsg =
-    "Select mode: [1] Play on Person  [2] vs Stockfish  [3] Online AI  [4] Blindfold";
+    "Select mode: [1] Play on Person  [2] Play a Bot  [3] Online AI  [4] Blindfold";
 
 // Randomized menu tips (kMenuMsg's second footer line).
 const char* const kTips[] = {
@@ -187,8 +171,8 @@ const char* const kTips[] = {
     "Load any position with l; export PGN with p.",
     "Press s at the menu for settings: board themes and flip.",
     "Press H for a Stockfish hint on your turn.",
-    "Menu s: d cycles engine level (Easy/Normal/Hard).",
-    "Menu s: c switches playing White or Black vs Stockfish.",
+    "[d] at the menu picks the bot (Fib 0 Elo .. Nox max).",
+    "Menu s: c switches playing White or Black vs the bot.",
 };
 constexpr int kTipCount = 14;
 
@@ -222,7 +206,7 @@ const BoardTheme& themeAt(int i) {
 }
 
 // The chosen settings persist across sessions in ~/.config/plusachess
-// (one small int file per setting: theme.txt, level.txt, side.txt).
+// (one small int file per setting: theme.txt, bot.txt, side.txt).
 std::string settingPath(const char* file) {
     const char* home = std::getenv("HOME");
     if (!home || !*home) return {};
@@ -254,8 +238,8 @@ void saveSettingInt(const char* file, int value) {
 
 int loadTheme() { return loadSettingInt("theme.txt", 0, kThemeCount); }
 void saveTheme(int idx) { saveSettingInt("theme.txt", idx); }
-int loadDifficulty() { return loadSettingInt("level.txt", kDefaultSfLevel, kSfLevelCount); }
-void saveDifficulty(int idx) { saveSettingInt("level.txt", idx); }
+int loadBot() { return loadSettingInt("bot.txt", kDefaultBot, kBotCount); }
+void saveBot(int idx) { saveSettingInt("bot.txt", idx); }
 int loadSide() { return loadSettingInt("side.txt", 0, 2); }  // 0 = White, 1 = Black
 void saveSide(int idx) { saveSettingInt("side.txt", idx); }
 
@@ -301,10 +285,10 @@ int main(int argc, char** argv) {
                 << "\n"
                 << "Runs as a fullscreen terminal UI (needs a TTY).\n"
                 << "\n"
-                << "Modes: [1] play on person  [2] vs Stockfish (engine via "
+                << "Modes: [1] play on person  [2] play a bot (Fib..Nox; engine via "
                 << "'make engine' or any stockfish on PATH)  "
                 << "[3] play with online AI (Kilo gateway free models, needs curl)  "
-                << "[4] blindfold (vs Stockfish, board hidden, type moves)\n"
+                << "[4] blindfold (board hidden, type moves; same bot roster)\n"
                 << "\n"
                 << "In game:\n"
                 << "  Arrows + Enter    the easy way: select a piece, move to a marked square\n"
@@ -321,9 +305,10 @@ int main(int argc, char** argv) {
                 << "  j/k, PgUp/PgDn    browse the analysis lists\n"
                 << "  ? or F1           help     r restart   q quit (asks mid-game)\n"
                 << "\n"
-                << "Settings (s at the menu): [t] theme, [v] flip, [d] engine\n"
-                << "  level (Easy/Normal/Hard), [c] play as White/Black vs Stockfish;\n"
-                << "  [Esc] or any other key closes.\n";
+                << "At the menu: [d] picks the bot (Fib 0 / Jake 100 / Kram 200 / Gux\n"
+                << "  500 / Rokid 1000 / Mastas 1500 / Hetras 2000 Elo / Nox max).\n"
+                << "Settings (s at the menu): [t] theme, [v] flip, [c] play as White/Black\n"
+                << "  vs the bot; [Esc] or any other key closes.\n";
             return 0;
         }
     }
@@ -343,7 +328,7 @@ int main(int argc, char** argv) {
     screen.TrackMouse(false);
 
     enum class Mode { PassAndPlay, VsAI, VsOnline };
-    enum class Overlay { None, Help, Pgn, Fen, LoadFen, ModelPick, Analysis, Settings };
+    enum class Overlay { None, Help, Pgn, Fen, LoadFen, ModelPick, BotPick, Analysis, Settings };
     Mode mode = Mode::PassAndPlay;
     Overlay overlay = Overlay::None;
     std::string fenBuf;  // FEN being typed/pasted in the Load-FEN overlay
@@ -360,6 +345,8 @@ int main(int argc, char** argv) {
     std::vector<llm::Model> freeModels;
     int modelSel = 0;
     int modelScroll = 0;
+    int botSel = 0;      // bot picker selection at the mode menu ([d])
+    int botScroll = 0;
     bool modelsCached = false;  // picker shows a cached list when offline
     std::string pickedModel;
     std::string statusMsg = kMenuMsg;
@@ -370,8 +357,8 @@ int main(int argc, char** argv) {
     std::vector<Square> legalTargets;  // destinations for the selected piece
     bool boardFlipped = false;  // Play on Person: Black at the bottom
     int themeIdx = loadTheme();  // persisted board theme (~/.config/plusachess)
-    int difficultyIdx = loadDifficulty();  // Stockfish level (Easy/Normal/Hard)
-    Side humanSide = loadSide() == 1 ? Side::Black : Side::White;  // vs Stockfish
+    int botIdx = loadBot();  // named opponent (Fib .. Nox)
+    Side humanSide = loadSide() == 1 ? Side::Black : Side::White;  // vs the bot
     bool blind = false;         // blindfold: board hidden, typed moves only
     std::string tipMsg;         // randomized menu tip
     int lastTip = -1;
@@ -440,6 +427,7 @@ int main(int argc, char** argv) {
         }).detach();
     };
     std::string copyHint;  // game-over banner copy result (current game over only)
+    std::string botChat;   // Chess.com-style chat line from the bot (vs-bot games)
     // Game-analysis overlay state (key A): the worker fills these, the
     // overlay renders them; selection/scroll mirror the ModelPick pattern.
     std::vector<analysis::Ply> analysisPlies;
@@ -700,6 +688,7 @@ int main(int argc, char** argv) {
         awaitingPromotion = false;
         overlay = Overlay::None;
         copyHint.clear();
+        botChat.clear();
         recordPosition();
         history.push_back(snapshotNow());
     };
@@ -715,7 +704,11 @@ int main(int argc, char** argv) {
             // without feedback.
             ai->busy = true;
             pendingAi = true;
-            statusMsg = "Stockfish is thinking...";
+            {
+                const Bot& bot = botAt(botIdx);
+                statusMsg = std::string(bot.name) +
+                            (bot.random ? " is moving..." : " is thinking...");
+            }
             moveError = false;
             startHeartbeat();
             screen.PostEvent(Event::Custom);
@@ -736,6 +729,53 @@ int main(int argc, char** argv) {
                 "\nCall make_move with exactly one move from that list.");
     };
 
+    // Apply one bot's UCI strength options to the running engine (Limit
+    // Strength + Elo when the bot targets one, else Skill Level, threads,
+    // hash; MultiPV stays 1). Every option flushes isready, so the next
+    // search sees it; false on a dead engine.
+    auto applyBotOptions = [&](const Bot& b) -> bool {
+        if (!engine.running()) return false;
+        if (!engine.setOption("UCI_LimitStrength", b.eloLimit ? "true" : "false"))
+            return false;
+        if (b.eloLimit && !engine.setOption("UCI_Elo", std::to_string(b.elo)))
+            return false;
+        if (!engine.setOption("Skill Level", std::to_string(b.skill))) return false;
+        if (!engine.setOption("Threads", std::to_string(b.threads))) return false;
+        if (!engine.setOption("Hash", std::to_string(b.hashMb))) return false;
+        if (!engine.setOption("MultiPV", "1")) return false;
+        return true;
+    };
+
+    // Chess.com-style bot chat: after any move in vs-bot games the bot may
+    // react (player move) or comment (its own move), and speak the end lines
+    // when the game just finished. chatPct is the per-move chance; weak bots
+    // chat constantly, Nox barely talks.
+    auto botSpeak = [&](const char* line) {
+        if (!line || !*line) return;
+        botChat = std::string(botAt(botIdx).name) + ": \"" + line + "\"";
+    };
+    auto botChatHook = [&]() {
+        if (mode != Mode::VsAI) return;
+        const Bot& b = botAt(botIdx);
+        static std::mt19937 crng((std::random_device())());
+        if (gameOver) {
+            const char* line = nullptr;
+            if (resultStr.find("checkmate") != std::string::npos)
+                line = board.isCheckmate(humanSide) ? b.winLine : b.loseLine;
+            else if (!resultStr.empty())
+                line = b.drawLine;
+            if (line) botSpeak(line);
+            return;
+        }
+        if (b.chatPct <= 0) return;
+        if (std::uniform_int_distribution<int>(1, 100)(crng) > b.chatPct) return;
+        const bool botJustMoved = board.sideToMove() == humanSide;
+        const char* const* pool = botJustMoved ? b.ownChats : b.reactions;
+        const int n = botJustMoved ? b.ownN : b.reactionN;
+        if (!pool || n <= 0) return;
+        botSpeak(pool[std::uniform_int_distribution<int>(0, n - 1)(crng)]);
+    };
+
     auto startNewGame = [&]() {
         resetGameState();
         showMenu = false;
@@ -752,28 +792,37 @@ int main(int argc, char** argv) {
                               ? sideName(board.sideToMove()) + " to move. You are " +
                                     sideName(humanSide) + "."
                               : "White to move.";
-        // vs Stockfish: the engine must be up before the game starts; a
+        // vs a Stockfish bot: the engine must be up before the game starts; a
         // missing or broken engine bounces back to the menu with a hint.
         // Rematches reuse the running process (ucinewgame resets its state).
         if (mode == Mode::VsAI) {
-            const SfLevel& lvl = sfLevelAt(difficultyIdx);
-            if (stockfishExe.empty() ||
-                (!engine.running() && !engine.start(stockfishExe))) {
-                showMenu = true;
-                statusMsg = stockfishExe.empty()
-                    ? "Stockfish not found - run 'make engine' (or pkg install stockfish)."
-                    : "Stockfish failed to start - check the engine binary.";
-                return;
+            const Bot& bot = botAt(botIdx);
+            if (!bot.random) {
+                if (stockfishExe.empty() ||
+                    (!engine.running() && !engine.start(stockfishExe))) {
+                    showMenu = true;
+                    statusMsg = stockfishExe.empty()
+                        ? "Stockfish not found - run 'make engine' (or pkg install stockfish)."
+                        : "Stockfish failed to start - check the engine binary.";
+                    return;
+                }
+                // Apply the bot's strength options before ucinewgame so they
+                // stick for every search of this game.
+                if (!applyBotOptions(bot)) {
+                    showMenu = true;
+                    statusMsg = "Stockfish failed to configure - check the engine binary.";
+                    return;
+                }
+                engine.newGame();
             }
-            // Apply the chosen strength before ucinewgame so it sticks for
-            // every search of this game.
-            if (!engine.setOption("Skill Level", std::to_string(lvl.skill))) {
-                showMenu = true;
-                statusMsg = "Stockfish failed to configure - check the engine binary.";
-                return;
-            }
-            engine.newGame();
             if (board.sideToMove() != humanSide) maybeAI();
+            botChat.clear();
+            const Bot& ib = botAt(botIdx);
+            if (ib.chatPct > 0 && ib.intro) {
+                static std::mt19937 irng((std::random_device())());
+                if (std::uniform_int_distribution<int>(1, 100)(irng) <= ib.chatPct)
+                    botSpeak(ib.intro);
+            }
         }
     };
 
@@ -838,20 +887,37 @@ int main(int argc, char** argv) {
         inputBuf.clear();
         moveError = false;
         postMoveStatus();
+        botChatHook();
         // A fresh move abandons any redo tail.
         if (histPos + 1 < history.size()) history.resize(histPos + 1);
         history.push_back(snapshotNow());
         histPos = history.size() - 1;
     };
 
-    // The synchronous Stockfish reply, run from the Custom handler one loop
-    // iteration after maybeAI deferred it (see maybeAI).
+    // The bot's reply, run from the Custom handler one loop iteration after
+    // maybeAI deferred it (see maybeAI). Fib plays random legal moves without
+    // any engine; blunder bots roll a random legal move before searching;
+    // the rest search with their UCI options, depth cap and move time.
     auto runVsAiMove = [&]() {
+        std::vector<Move> legal = board.legalMoves();
+        if (legal.empty()) return;
+        const Bot& bot = botAt(botIdx);
+        static std::mt19937 rng((std::random_device())());
+        auto randomLegal = [&]() -> Move {
+            std::uniform_int_distribution<size_t> pick(0, legal.size() - 1);
+            return legal[pick(rng)];
+        };
+        if (bot.random ||
+            (bot.blunderPct > 0 &&
+             std::uniform_int_distribution<int>(1, 100)(rng) <= bot.blunderPct)) {
+            commitMove(randomLegal());
+            return;
+        }
         std::string uci;
         Move m{{-1, -1}, {-1, -1}};
         // Engine output is untrusted: matchUciMove re-validates the bestmove
         // against the legal moves before anything commits.
-        if (engine.think(board.fullFen(), sfLevelAt(difficultyIdx).moveTimeMs, uci) &&
+        if (engine.think(board.fullFen(), bot.moveTimeMs, uci, bot.depth) &&
             matchUciMove(uci, board.legalMoves(), m) && m.from.row >= 0) {
             commitMove(m);
             return;
@@ -865,7 +931,8 @@ int main(int argc, char** argv) {
     // Hint (key H): ask the game engine for its preferred move in the current
     // position and show it in the status line. Runs from the Custom handler so
     // the "looking for a hint" status renders first; always searches at full
-    // strength, then restores the chosen difficulty for later moves.
+    // strength (LimitStrength off, Skill 20), then restores the bot's
+    // strength for later moves.
     auto runHint = [&]() {
         if (stockfishExe.empty() || (!engine.running() && !engine.start(stockfishExe))) {
             statusMsg = stockfishExe.empty()
@@ -874,7 +941,8 @@ int main(int argc, char** argv) {
             moveError = true;
             return;
         }
-        const int skill = sfLevelAt(difficultyIdx).skill;
+        const Bot& bot = botAt(botIdx);
+        engine.setOption("UCI_LimitStrength", "false");
         engine.setOption("Skill Level", "20");
         std::string uci;
         Move m{{-1, -1}, {-1, -1}};
@@ -886,11 +954,11 @@ int main(int argc, char** argv) {
             statusMsg = "No hint available.";
             moveError = true;
         }
-        engine.setOption("Skill Level", std::to_string(skill));
+        applyBotOptions(bot);
     };
 
     // Human may only move on their own turn: Play on Person always; vs
-    // Stockfish / Blindfold only on humanSide; Online AI human is White.
+    // the bot / Blindfold only on humanSide; Online AI human is White.
     // Without this gate cursor moves or typed moves played FOR the engine
     // while it was thinking (seconds-long window with the online AI).
     auto humanToMove = [&]() -> bool {
@@ -899,8 +967,8 @@ int main(int argc, char** argv) {
         return true;
     };
     auto aiWaitMsg = [&]() -> std::string {
-        return std::string("Wait - ") + (mode == Mode::VsAI ? "Stockfish" : "Online AI") +
-               " is moving.";
+        const char* who = (mode == Mode::VsAI) ? botAt(botIdx).name : "Online AI";
+        return std::string("Wait - ") + who + " is moving.";
     };
 
     auto undo = [&]() {
@@ -1105,11 +1173,12 @@ int main(int argc, char** argv) {
         // loaded from a FEN keep their fullmove number, e.g. "20... d5").
         Side firstSide = history.empty() ? Side::White : history[0].board.sideToMove();
         int firstNum = history.empty() ? 1 : history[0].board.fullmoveNumber();
+        const std::string botName = botAt(botIdx).name;
         const std::string whiteName =
-            (mode == Mode::VsAI) ? (humanSide == Side::White ? "Human" : "Stockfish")
+            (mode == Mode::VsAI) ? (humanSide == Side::White ? "Human" : botName)
                                  : "White";
         const std::string blackName =
-            (mode == Mode::VsAI) ? (humanSide == Side::Black ? "Human" : "Stockfish")
+            (mode == Mode::VsAI) ? (humanSide == Side::Black ? "Human" : botName)
             : (mode == Mode::VsOnline) ? pickedModel
                                        : "Black";
         return buildPgn(sans, resultTag, firstSide, firstNum, whiteName, blackName);
@@ -1164,15 +1233,10 @@ int main(int argc, char** argv) {
                 }));
             }
             slines.push_back(separator());
-            const SfLevel& lvl = sfLevelAt(difficultyIdx);
             slines.push_back(text("  [v]  Flip board   " + pad(boardFlipped ? "on" : "off", 8) +
                                   "  Play on Person"));
-            slines.push_back(text("  [d]  Engine level " + pad(lvl.name, 8) + "  skill " +
-                                  std::to_string(lvl.skill) + ", " +
-                                  std::to_string(lvl.moveTimeMs) + " ms"));
-            slines.push_back(text("       cycles Easy / Normal / Hard") | dim);
             slines.push_back(text("  [c]  Play as      " + pad(sideName(humanSide), 8) +
-                                  "  vs Stockfish / Blindfold"));
+                                  "  vs the bot / Blindfold"));
             slines.push_back(separator());
             slines.push_back(text("  [Esc] or any other key closes") | dim);
             // Fixed width leaves one cell of padding inside the border on the
@@ -1225,6 +1289,30 @@ int main(int argc, char** argv) {
                                  (modelsCached ? " (cached list - offline)" : "") +
                                  " - Up/Down or j/k: move, "
                                  "Enter: play, Esc: back") | dim);
+            body = vbox(std::move(lines));
+        } else if (overlay == Overlay::BotPick) {
+            Elements lines;
+            lines.push_back(text("Pick your bot") | bold | color(Color::YellowLight));
+            lines.push_back(text("Fib random .. Nox maximum - Enter chooses, Esc back") | dim);
+            lines.push_back(separator());
+            constexpr int kVisible = 14;
+            const int count = kBotCount;
+            if (botSel < botScroll) botScroll = botSel;
+            if (botSel >= botScroll + kVisible) botScroll = botSel - kVisible + 1;
+            for (int i = botScroll; i < count && i < botScroll + kVisible; ++i) {
+                const Bot& b = botAt(i);
+                auto padB = [](std::string s, size_t w) {
+                    if (s.size() < w) s.append(w - s.size(), ' ');
+                    return s;
+                };
+                std::string row =
+                    (i == botSel ? "> " : "  ") + padB(b.name, 6) + " " +
+                    padB(std::string(botEloText(b)), 14) + "  " + truncText(b.desc, 50);
+                lines.push_back(i == botSel ? text(row) | bold | color(Color::CyanLight)
+                                           : text(row) | dim);
+            }
+            lines.push_back(separator());
+            lines.push_back(text("Up/Down or j/k move, Enter chooses, Esc back") | dim);
             body = vbox(std::move(lines));
         } else if (overlay == Overlay::Analysis) {
             auto phasePct = [](const analysis::PhaseStat& x) -> std::string {
@@ -1341,8 +1429,10 @@ int main(int argc, char** argv) {
 
         std::string modeStr = (mode == Mode::PassAndPlay)
             ? "Play on Person"
-            : (mode == Mode::VsAI) ? (blind ? "Blindfold" : "vs Stockfish")
-                                   : "vs Online AI";
+            : (mode == Mode::VsAI)
+                  ? (blind ? std::string("Blindfold")
+                           : std::string("vs ") + botAt(botIdx).name)
+                  : std::string("vs Online AI");
 
         Element boardEl;
         if (blind) {
@@ -1414,7 +1504,7 @@ int main(int argc, char** argv) {
             ai->busy.load() ? spinGlyph(spinFrame) + " " : std::string();
         if (showMenu) {
             footer = vbox({text(spin + statusMsg) | center | dim,
-                           text("[s] Settings: theme, flip, engine level, side") | center | dim,
+                           text("[s] Settings: theme, flip, side · [d] Bots") | center | dim,
                            text("Tip: " + tipMsg) | center | dim});
         } else if (gameOver && ai->busy.load()) {
             // Analysis of a finished game: keep the progress visible instead
@@ -1422,11 +1512,14 @@ int main(int argc, char** argv) {
             footer = text(spin + statusMsg) | center | color(Color::CyanLight) | bold;
         } else if (gameOver) {
             // Result lives in the GAME OVER banner above; here only the keys.
-            footer = vbox({
+            Elements goFoot = {
                 text("[r]ematch [m]enu [u]ndo [p]PGN [F]FEN [A]nalyse [q]uit") | center |
                     color(Color::RedLight) | bold,
                 text("c inside PGN/FEN copies & closes") | center | dim,
-            });
+            };
+            if (!botChat.empty()) goFoot.insert(goFoot.begin() + 1,
+                                               text("  " + botChat) | center | dim);
+            footer = vbox(std::move(goFoot));
         } else if (awaitingPromotion) {
             footer = text(statusMsg) | center | color(Color::YellowLight) | bold;
         } else {
@@ -1458,7 +1551,10 @@ int main(int argc, char** argv) {
             Element hintLine =
                 text(" [?]help [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") |
                 dim;
-            footer = vbox({statusLine, hintLine});
+            Elements foot = {statusLine};
+            if (!botChat.empty()) foot.push_back(text("  " + botChat) | dim);
+            foot.push_back(hintLine);
+            footer = vbox(std::move(foot));
         }
 
         Elements content;
@@ -1721,6 +1817,41 @@ int main(int argc, char** argv) {
                 }
                 return true;  // swallow the rest while picking
             }
+            if (overlay == Overlay::BotPick) {
+                const int count = kBotCount;
+                if (event == Event::ArrowUp || event == Event::Character('k')) {
+                    if (botSel > 0) --botSel;
+                    return true;
+                }
+                if (event == Event::ArrowDown || event == Event::Character('j')) {
+                    if (botSel + 1 < count) ++botSel;
+                    return true;
+                }
+                if (event == Event::PageUp) {
+                    botSel = botSel - 14 > 0 ? botSel - 14 : 0;
+                    return true;
+                }
+                if (event == Event::PageDown) {
+                    botSel = botSel + 14 < count - 1 ? botSel + 14 : count - 1;
+                    return true;
+                }
+                if (event == Event::Return) {
+                    botIdx = botSel;
+                    saveBot(botIdx);
+                    overlay = Overlay::None;
+                    showMenu = true;
+                    statusMsg = kMenuMsg + std::string(" - opponent: ") +
+                                botAt(botIdx).name;
+                    return true;
+                }
+                if (event == Event::Escape) {
+                    overlay = Overlay::None;
+                    showMenu = true;
+                    statusMsg = kMenuMsg;
+                    return true;
+                }
+                return true;  // swallow the rest while picking
+            }
             if (overlay == Overlay::Analysis) {
                 const int n = static_cast<int>(analysisPlies.size());
                 if (event == Event::ArrowUp || event == Event::Character('k')) {
@@ -1761,11 +1892,6 @@ int main(int argc, char** argv) {
                 // the P&P gate lives in the in-game handler.
                 if (event == Event::Character('v')) {
                     boardFlipped = !boardFlipped;
-                    return true;
-                }
-                if (event == Event::Character('d')) {
-                    difficultyIdx = (difficultyIdx + 1) % kSfLevelCount;
-                    saveDifficulty(difficultyIdx);
                     return true;
                 }
                 if (event == Event::Character('c')) {
@@ -1818,6 +1944,12 @@ int main(int argc, char** argv) {
             }
             if (event == Event::Character('s')) {
                 overlay = Overlay::Settings;
+                return true;
+            }
+            if (event == Event::Character('d')) {
+                botSel = botIdx;
+                botScroll = 0;
+                overlay = Overlay::BotPick;
                 return true;
             }
             if (event == Event::Character('1')) {
