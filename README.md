@@ -43,6 +43,10 @@ opponent — Stockfish.
   move list stays visible — the training-wheels level of blindfold chess.
 - **Battle** — mode `[4]` picks two opponents (bot / Stockfish) and
   watches them play themselves; the same opponent on both sides is allowed.
+- **Puzzles** — mode `[5]` offers 50 checkmate puzzles: 1-20 Easy (mate in
+  1), 21-35 Medium (mate in 2), 36-50 Hard (mate in 3). Find the forcing
+  moves; wrong moves are rejected, forced replies play automatically, solved
+  puzzles are ticked and saved. `n` next, `p` picker, `r` retry, `m` menu.
 - **Game analysis** (`A`) — a Chess.com-style review computed by the bundled
   Stockfish: per-move verdicts (★ Best, ! Excellent, ✓ Good, ?! Inaccuracy,
   ? Mistake, ?? Blunder), accuracy % and ACPL per player, phase splits, an
@@ -111,6 +115,7 @@ On launch, pick a mode:
 - `[2]` Play a Bot (you play White by default — change side in Settings)
 - `[3]` Blindfold (board hidden — type your moves; same bots)
 - `[4]` Battle — pick two opponents (bot / Stockfish) and watch them play; the same opponent on both sides is allowed
+- `[5]` Puzzles — 50 mates: Easy 1-20 (mate in 1), Medium 21-35 (mate in 2), Hard 36-50 (mate in 3); progress saved
 - `[d]` Bots — pick the opponent: Fib 0 Elo .. Nox max
 - `[s]` Settings (board theme with color previews, flip, side)
 - `[q]` Quit

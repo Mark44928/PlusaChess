@@ -77,6 +77,7 @@ cat > "$TMPDIR/chess_test.cpp" << 'EOF'
 #include "bots.h"
 #include "chess.h"
 #include "llm.h"
+#include "puzzles.h"
 #include "uci.h"
 using namespace plusachess;
 using namespace plusachess::llm;
@@ -111,6 +112,28 @@ static void checkBots() {
     assert(botAt(kBotCount).name == fib.name);  // wrap-around
 }
 
+static void checkPuzzles() {
+    assert(kPuzzleCount == 50);
+    for (int i = 0; i < kPuzzleCount; ++i) {
+        const Puzzle& p = puzzleAt(i);
+        const std::string tier = p.tier;
+        if (i < 20) assert(tier == "Easy" && p.moves == 1);
+        else if (i < 35) assert(tier == "Medium" && p.moves == 3);
+        else assert(tier == "Hard" && p.moves == 5);
+        ChessBoard pb;
+        assert(pb.setFen(p.fen));
+        assert(pb.sideToMove() == Side::White);
+        for (int k = 0; k < p.moves; ++k) {
+            assert(p.solution[k] != nullptr);
+            Move m{{-1, -1}, {-1, -1}};
+            assert(matchUciMove(p.solution[k], pb.legalMoves(), m));
+            pb.makeMove(m);
+        }
+        assert(pb.isCheckmate(pb.sideToMove()));
+    }
+    assert(puzzleAt(kPuzzleCount).fen == puzzleAt(0).fen);
+}
+
 static Move findMove(const ChessBoard& b, const std::string& s) {
     Square from = sq(s[0], s[1]), to = sq(s[2], s[3]);
     for (auto& m : b.legalMoves())
@@ -126,6 +149,7 @@ static void play(ChessBoard& b, const std::string& s) {
 
 int main(int, char** argv) {
     checkBots();
+    checkPuzzles();
     // --- Basic board / move generation ---------------------------------
     ChessBoard b;
     std::string fen = b.fen();

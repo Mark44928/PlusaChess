@@ -21,6 +21,7 @@
 
 #include "analysis.h"
 #include "bots.h"
+#include "puzzles.h"
 #include "chess.h"
 #include "llm.h"
 #include "uci.h"
@@ -156,7 +157,7 @@ const char* const kHelpText =
     "  Red king in check    last move / capture tints follow the theme\n";
 
 const char* const kMenuMsg =
-    "Select mode: [1] Play on Person  [2] Play a Bot  [3] Blindfold  [4] Battle";
+    "Select mode: [1] Person [2] Bot [3] Blindfold [4] Battle [5] Puzzles";
 
 // Randomized menu tips (kMenuMsg's second footer line).
 const char* const kTips[] = {
@@ -166,7 +167,7 @@ const char* const kTips[] = {
     "Press A after a game for a Chess.com-style review.",
     "Press t to change the board theme.",
     "Press v to flip the board in Play on Person.",
-    "Blindfold mode [4]: imagine the board, type your moves.",
+    "Blindfold mode [3]: imagine the board, type your moves.",
     "Type e2e4-style moves and press Enter.",
     "The analysis board preview follows your selection.",
     "Load any position with l; export PGN with p.",
@@ -175,8 +176,9 @@ const char* const kTips[] = {
     "[d] at the menu picks the bot (Fib 0 Elo .. Nox max).",
     "Menu s: c switches playing White or Black vs the bot.",
     "[4] Battle: pick two opponents and watch them play.",
+    "[5] Puzzles: 50 mates, Easy 1-20, Medium 21-35, Hard 36-50.",
 };
-constexpr int kTipCount = 15;
+constexpr int kTipCount = 16;
 
 // Board themes: square pair plus the two highlight colors that must never
 // match the squares (cursor white and check red are universal).
@@ -244,6 +246,27 @@ int loadBot() { return loadSettingInt("bot.txt", kDefaultBot, kBotCount); }
 void saveBot(int idx) { saveSettingInt("bot.txt", idx); }
 int loadSide() { return loadSettingInt("side.txt", 0, 2); }  // 0 = White, 1 = Black
 void saveSide(int idx) { saveSettingInt("side.txt", idx); }
+unsigned long long loadSolvedMask() {
+    const std::string p = settingPath("puzzles.txt");
+    if (p.empty()) return 0;
+    FILE* f = std::fopen(p.c_str(), "r");
+    if (!f) return 0;
+    unsigned long long v = 0;
+    if (std::fscanf(f, "%llu", &v) != 1) v = 0;
+    std::fclose(f);
+    return v;
+}
+void saveSolvedMask(unsigned long long v) {
+    const std::string p = settingPath("puzzles.txt");
+    if (p.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
+    if (ec) return;
+    if (FILE* f = std::fopen(p.c_str(), "w")) {
+        std::fprintf(f, "%llu\n", v);
+        std::fclose(f);
+    }
+}
 
 }  // namespace
 
@@ -274,6 +297,7 @@ int main(int argc, char** argv) {
                 << "'make engine' or any stockfish on PATH)  "
                 << "[3] blindfold (board hidden, type moves; same bot roster)\n"
                 << "[4] battle - pick two opponents (bot / Stockfish) and watch\n"
+                << "[5] puzzles - 50 mates: Easy 1-20, Medium 21-35, Hard 36-50\n"
                 << "\n"
                 << "In game:\n"
                 << "  Arrows + Enter    the easy way: select a piece, move to a marked square\n"
@@ -312,8 +336,8 @@ int main(int argc, char** argv) {
     // mouse behavior (text selection) and no click events ever arrive.
     screen.TrackMouse(false);
 
-    enum class Mode { PassAndPlay, VsAI, Battle };
-    enum class Overlay { None, Help, Pgn, Fen, LoadFen, BotPick, Analysis, Settings, BattlePick };
+    enum class Mode { PassAndPlay, VsAI, Battle, Puzzle };
+    enum class Overlay { None, Help, Pgn, Fen, LoadFen, BotPick, Analysis, Settings, BattlePick, PuzzlePick };
     Mode mode = Mode::PassAndPlay;
     Overlay overlay = Overlay::None;
     std::string fenBuf;  // FEN being typed/pasted in the Load-FEN overlay
@@ -335,6 +359,13 @@ int main(int argc, char** argv) {
     bool pendingBattle = false;
     bool battleAbort = false;            // [s] stop cancels the in-flight reply
     std::function<void()> battleStart;   // assigned once the battle lambdas exist
+    int puzzleIdx = 0;
+    int puzzleSel = 0;
+    int puzzleScroll = 0;
+    int puzzleStep = 0;
+    bool puzzlePlayback = false;
+    bool pendingPuzzle = false;
+    unsigned long long puzzleSolved = loadSolvedMask();
     std::string statusMsg = kMenuMsg;
     std::string inputBuf;
     bool showMenu = true;
@@ -785,6 +816,34 @@ int main(int argc, char** argv) {
         }
     };
 
+    auto startPuzzle = [&](int idx) {
+        puzzleIdx = ((idx % kPuzzleCount) + kPuzzleCount) % kPuzzleCount;
+        const Puzzle& p = puzzleAt(puzzleIdx);
+        resetGameState();
+        mode = Mode::Puzzle;
+        blind = false;
+        humanSide = Side::White;
+        showMenu = false;
+        puzzleStep = 0;
+        puzzlePlayback = false;
+        pendingPuzzle = false;
+        ai->busy = false;
+        board.setFen(p.fen);
+        boardFlipped = false;
+        cursor = {6, 4};
+        recordPosition();
+        history.clear();
+        history.push_back(snapshotNow());
+        histPos = 0;
+        gameOver = false;
+        resultStr.clear();
+        resultTag = "*";
+        statusMsg = "Puzzle #" + std::to_string(puzzleIdx + 1) + " (" + p.tier +
+                    ") - mate in " + std::to_string((p.moves + 1) / 2) +
+                    ": White to move. [r]etry [p]ick [m]enu";
+        moveError = false;
+    };
+
     // After a move, detect automatic draws (dead position, 50-move, repetition).
     // Returns true and sets resultStr if the game is drawn.
     auto checkDraw = [&]() -> bool {
@@ -846,6 +905,21 @@ int main(int argc, char** argv) {
 
     // Apply a move (already known legal) and update history + status.
     auto commitMove = [&](const Move& m) {
+        if (mode == Mode::Puzzle && !puzzlePlayback) {
+            const Puzzle& p = puzzleAt(puzzleIdx);
+            if (puzzleStep < 0 || puzzleStep >= p.moves) return;
+            Move want{{-1, -1}, {-1, -1}};
+            if (!matchUciMove(p.solution[puzzleStep], board.legalMoves(), want) ||
+                m.from != want.from || m.to != want.to || m.promotion != want.promotion) {
+                statusMsg = "Not the move - try again. ([r]etry, [p]ick, [m]enu)";
+                moveError = true;
+                inputBuf.clear();
+                selected = {-1, -1};
+                legalTargets.clear();
+                awaitingPromotion = false;
+                return;
+            }
+        }
         std::string san = board.moveToSan(m);
         board.makeMove(m);
         recordPosition();
@@ -862,6 +936,57 @@ int main(int argc, char** argv) {
         if (histPos + 1 < history.size()) history.resize(histPos + 1);
         history.push_back(snapshotNow());
         histPos = history.size() - 1;
+        if (mode == Mode::Puzzle) {
+            const Puzzle& p = puzzleAt(puzzleIdx);
+            if (puzzlePlayback) {
+                puzzlePlayback = false;
+                ++puzzleStep;
+                if (puzzleStep >= p.moves) {
+                    gameOver = true;
+                    resultStr = "Puzzle #" + std::to_string(puzzleIdx + 1) +
+                                " solved! (" + p.tier + ")";
+                    statusMsg = resultStr + " - [n]ext [r]etry [p]ick [m]enu";
+                    resultTag = "*";
+                    puzzleSolved |= (1ULL << puzzleIdx);
+                    saveSolvedMask(puzzleSolved);
+                    return;
+                }
+                const int remaining = (p.moves - puzzleStep + 1) / 2;
+                statusMsg = "Correct! Your move - mate in " + std::to_string(remaining) + ".";
+                moveError = false;
+            } else {
+                ++puzzleStep;
+                if (puzzleStep >= p.moves) {
+                    gameOver = true;
+                    resultStr = "Puzzle #" + std::to_string(puzzleIdx + 1) +
+                                " solved! (" + p.tier + ")";
+                    statusMsg = resultStr + " - [n]ext [r]etry [p]ick [m]enu";
+                    resultTag = "*";
+                    puzzleSolved |= (1ULL << puzzleIdx);
+                    saveSolvedMask(puzzleSolved);
+                    return;
+                }
+                pendingPuzzle = true;
+                ai->busy = true;
+                statusMsg = "Correct! Opponent replies...";
+                moveError = false;
+                screen.PostEvent(Event::Custom);
+            }
+        }
+    };
+
+    auto runPuzzleReply = [&]() {
+        if (mode != Mode::Puzzle || gameOver) return;
+        const Puzzle& p = puzzleAt(puzzleIdx);
+        if (puzzleStep < 0 || puzzleStep >= p.moves) return;
+        Move m{{-1, -1}, {-1, -1}};
+        if (!matchUciMove(p.solution[puzzleStep], board.legalMoves(), m)) {
+            statusMsg = "Puzzle solution unavailable.";
+            moveError = true;
+            return;
+        }
+        puzzlePlayback = true;
+        commitMove(m);
     };
 
     // The bot's reply, run from the Custom handler one loop iteration after
@@ -1092,6 +1217,8 @@ int main(int argc, char** argv) {
     auto humanToMove = [&]() -> bool {
         if (mode == Mode::VsAI) return board.sideToMove() == humanSide;
         if (mode == Mode::Battle) return false;
+        if (mode == Mode::Puzzle)
+            return board.sideToMove() == Side::White && !ai->busy;
         return true;
     };
     auto aiWaitMsg = [&]() -> std::string {
@@ -1459,6 +1586,34 @@ int main(int argc, char** argv) {
             lines.push_back(separator());
             lines.push_back(text("j/k move, w/b side, Enter fight, Esc back") | dim);
             body = vbox(std::move(lines));
+        } else if (overlay == Overlay::PuzzlePick) {
+            Elements lines;
+            constexpr int kVisible = 14;
+            int solvedCount = 0;
+            for (int i = 0; i < kPuzzleCount; ++i)
+                if (puzzleSolved & (1ULL << i)) ++solvedCount;
+            lines.push_back(text("Chess puzzles - 50 mates") | bold | color(Color::YellowLight));
+            lines.push_back(text(std::to_string(solvedCount) + "/50 solved - Easy 1-20, Medium 21-35, Hard 36-50") | dim);
+            lines.push_back(separator());
+            if (puzzleSel < puzzleScroll) puzzleScroll = puzzleSel;
+            if (puzzleSel >= puzzleScroll + kVisible) puzzleScroll = puzzleSel - kVisible + 1;
+            for (int i = puzzleScroll; i < kPuzzleCount && i < puzzleScroll + kVisible; ++i) {
+                const Puzzle& p = puzzleAt(i);
+                const bool solved = (puzzleSolved & (1ULL << i)) != 0;
+                std::string row = (i == puzzleSel ? "> " : "  ") +
+                                  std::string("#") + (i + 1 < 10 ? "0" : "") +
+                                  std::to_string(i + 1) + "  " + p.tier;
+                if (std::string(p.tier) == "Easy") row += "    ";
+                else if (std::string(p.tier) == "Medium") row += "  ";
+                row += "  mate in " + std::to_string((p.moves + 1) / 2) +
+                       (solved ? "  [solved]" : "");
+                lines.push_back(i == puzzleSel
+                    ? text(row) | bold | color(Color::CyanLight)
+                    : text(row) | (solved ? color(Color::GreenLight) : dim));
+            }
+            lines.push_back(separator());
+            lines.push_back(text("j/k or Up/Down move, PgUp/PgDn page, Enter play, Esc back") | dim);
+            body = vbox(std::move(lines));
         } else if (overlay == Overlay::Analysis) {
             auto phasePct = [](const analysis::PhaseStat& x) -> std::string {
                 return x.plies
@@ -1577,6 +1732,9 @@ int main(int argc, char** argv) {
             : (mode == Mode::VsAI)
                   ? (blind ? std::string("Blindfold")
                            : std::string("vs ") + botAt(botIdx).name)
+            : (mode == Mode::Puzzle)
+                  ? std::string("Puzzle #") + std::to_string(puzzleIdx + 1) + " (" +
+                        puzzleAt(puzzleIdx).tier + ")"
                   : std::string("Battle: ") + battleLabel(battleWhite) + " (White) vs " +
                         battleLabel(battleBlack) + " (Black)";
 
@@ -1659,8 +1817,10 @@ int main(int argc, char** argv) {
         } else if (gameOver) {
             // Result lives in the GAME OVER banner above; here only the keys.
             Elements goFoot = {
-                text("[r]ematch [m]enu [u]ndo [p]PGN [F]FEN [A]nalyse [q]uit") | center |
-                    color(Color::RedLight) | bold,
+                text(mode == Mode::Puzzle
+                         ? "[n]ext [r]etry [p]ick [m]enu [F]FEN [A]nalyse [q]uit"
+                         : "[r]ematch [m]enu [u]ndo [p]PGN [F]FEN [A]nalyse [q]uit") |
+                    center | color(Color::RedLight) | bold,
                 text("c inside PGN/FEN copies & closes") | center | dim,
             };
             if (!botChat.empty()) goFoot.insert(goFoot.begin() + 1,
@@ -1701,6 +1861,8 @@ int main(int argc, char** argv) {
             Element hintLine =
                 (mode == Mode::Battle && !gameOver)
                     ? text(" [?]help [l]FEN [p/F]PGN [A]nalyse [r]estart [s]stop [q]uit") | dim
+                : (mode == Mode::Puzzle)
+                      ? text(" [?]help [r]etry [p]ick [n]ext [m]enu [q]uit") | dim
                 : (mode == Mode::PassAndPlay)
                       ? text(" [?]help [v]rotate [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") | dim
                 : text(" [?]help [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") |
@@ -1743,6 +1905,12 @@ int main(int argc, char** argv) {
                 }
                 ai->busy = false;
                 runBattleMove();
+                return true;
+            }
+            if (pendingPuzzle) {  // deferred forced reply in a puzzle line
+                pendingPuzzle = false;
+                ai->busy = false;
+                runPuzzleReply();
                 return true;
             }
             if (pendingAi) {  // deferred VsAI think; its status already rendered
@@ -1835,7 +2003,8 @@ int main(int argc, char** argv) {
              event == Event::Character('U') || event == Event::Character('l') ||
              event == Event::Character('s') || event == Event::Character('1') ||
              event == Event::Character('2') ||
-             event == Event::Character('3') || event == Event::Character('4'))) {
+             event == Event::Character('3') || event == Event::Character('4') ||
+             event == Event::Character('5'))) {
             if (mode == Mode::Battle) {
                 statusMsg = "Keys wait - " + battleLabel(battleOpp()) + " is thinking.";
                 moveError = true;
@@ -1909,6 +2078,36 @@ int main(int argc, char** argv) {
                     return true;
                 }
                 return true;  // swallow other keys while loading
+            }
+            if (overlay == Overlay::PuzzlePick) {
+                if (event == Event::ArrowUp || event == Event::Character('k')) {
+                    if (puzzleSel > 0) --puzzleSel;
+                    return true;
+                }
+                if (event == Event::ArrowDown || event == Event::Character('j')) {
+                    if (puzzleSel + 1 < kPuzzleCount) ++puzzleSel;
+                    return true;
+                }
+                if (event == Event::PageUp) {
+                    puzzleSel = puzzleSel - 14 > 0 ? puzzleSel - 14 : 0;
+                    return true;
+                }
+                if (event == Event::PageDown) {
+                    puzzleSel = puzzleSel + 14 < kPuzzleCount - 1 ? puzzleSel + 14 : kPuzzleCount - 1;
+                    return true;
+                }
+                if (event == Event::Return) {
+                    overlay = Overlay::None;
+                    startPuzzle(puzzleSel);
+                    return true;
+                }
+                if (event == Event::Escape) {
+                    overlay = Overlay::None;
+                    showMenu = true;
+                    statusMsg = kMenuMsg;
+                    return true;
+                }
+                return true;
             }
             if (overlay == Overlay::BattlePick) {
                 const int count = kBotCount + 1;
@@ -2124,6 +2323,13 @@ int main(int argc, char** argv) {
                 overlay = Overlay::BattlePick;
                 return true;
             }
+            if (event == Event::Character('5')) {
+                if (ai->busy) return true;
+                puzzleSel = puzzleIdx;
+                puzzleScroll = 0;
+                overlay = Overlay::PuzzlePick;
+                return true;
+            }
             return false;
         }
 
@@ -2156,13 +2362,28 @@ int main(int argc, char** argv) {
             overlay = Overlay::Help;
             return true;
         }
-        if (event == Event::Character('p')) { copyHint.clear(); overlay = Overlay::Pgn; return true; }
+        if (event == Event::Character('p')) {
+            copyHint.clear();
+            if (mode == Mode::Puzzle) {
+                puzzleSel = puzzleIdx;
+                puzzleScroll = 0;
+                overlay = Overlay::PuzzlePick;
+            } else {
+                overlay = Overlay::Pgn;
+            }
+            return true;
+        }
         if (event == Event::Character('F')) { copyHint.clear(); overlay = Overlay::Fen; return true; }
         if (event == Event::Character('A')) return tryAnalyse();
         if (event == Event::Character('l')) { fenBuf.clear(); overlay = Overlay::LoadFen; return true; }
         if (event == Event::Character('u')) {
             if (mode == Mode::Battle && !gameOver) {
                 statusMsg = "Undo is off while the battle plays.";
+                moveError = true;
+                return true;
+            }
+            if (mode == Mode::Puzzle && !gameOver) {
+                statusMsg = "Undo is off in puzzles - [r]etry instead.";
                 moveError = true;
                 return true;
             }
@@ -2175,10 +2396,15 @@ int main(int argc, char** argv) {
                 moveError = true;
                 return true;
             }
+            if (mode == Mode::Puzzle && !gameOver) {
+                statusMsg = "Redo is off in puzzles.";
+                moveError = true;
+                return true;
+            }
             redo();
             return true;
         }
-        if (mode == Mode::Battle && !gameOver &&
+        if ((mode == Mode::Battle || mode == Mode::Puzzle) && !gameOver &&
             event == Event::Character('m')) {
             showMenu = true;
             statusMsg = kMenuMsg;
@@ -2209,6 +2435,16 @@ int main(int argc, char** argv) {
 
         // --- Game over ------------------------------------------------------
         if (gameOver) {
+            if (mode == Mode::Puzzle) {
+                if (event == Event::Character('r')) { startPuzzle(puzzleIdx); return true; }
+                if (event == Event::Character('n')) { startPuzzle((puzzleIdx + 1) % kPuzzleCount); return true; }
+                if (event == Event::Character('p')) {
+                    puzzleSel = puzzleIdx;
+                    puzzleScroll = 0;
+                    overlay = Overlay::PuzzlePick;
+                    return true;
+                }
+            }
             if (event == Event::Character('r')) { startNewGame(); return true; }
             if (event == Event::Character('m')) {
                 showMenu = true;
@@ -2231,6 +2467,11 @@ int main(int argc, char** argv) {
                 moveError = true;
                 return true;
             }
+            if (mode == Mode::Puzzle) {
+                statusMsg = "No hints in puzzle mode - [r]etry or [p]ick another.";
+                moveError = true;
+                return true;
+            }
             if (ai->busy) return true;
             if (stockfishExe.empty()) {
                 statusMsg = "Hints need Stockfish - run 'make engine' (or pkg install stockfish).";
@@ -2245,12 +2486,19 @@ int main(int argc, char** argv) {
             screen.PostEvent(Event::Custom);
             return true;
         }
-        if (event == Event::Character('r')) { startNewGame(); return true; }
+        if (event == Event::Character('r')) {
+            if (mode == Mode::Puzzle) startPuzzle(puzzleIdx);
+            else startNewGame();
+            return true;
+        }
         // Resign: current side concedes, board resets, back to the mode menu.
         if (event == Event::Character('s')) {
             resetGameState();
             showMenu = true;
-            statusMsg = std::string("Game resigned. ") + kMenuMsg;
+            if (mode == Mode::Puzzle)
+                statusMsg = std::string("Puzzle stopped. ") + kMenuMsg;
+            else
+                statusMsg = std::string("Game resigned. ") + kMenuMsg;
             refreshTip();
             return true;
         }

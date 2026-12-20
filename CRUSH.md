@@ -197,6 +197,16 @@ Makefile
   to the menu, `r` restarts the same pairing, `q` quits. The title and start
   status name each side's color (`Fib (White) vs Nox (Black)`); game over
   names the winning bot and its color (`Jake (Black) Wins by checkmate!`).
+- Puzzle mode `[5]` (`src/puzzles.h`, generated 50 positions): 1-20 Easy
+  mate-in-1, 21-35 Medium mate-in-2, 36-50 Hard mate-in-3, all White to
+  move, unique key move, solutions stored as UCI lines including forced
+  replies. `puzzleStep` indexes the line; human moves are checked against
+  `solution[puzzleStep]` in `commitMove` before anything touches the board,
+  forced opponent replies run through `runPuzzleReply` one loop iteration
+  later, and solving marks the bit in `~/.config/plusachess/puzzles.txt`.
+  `startPuzzle` loads the FEN; `u/U`/`H` off, `r` retry, `n` next, `p`
+  picker, `m` menu, `s` stop. `tests/smoke.sh` `checkPuzzles()` replays every
+  stored line through `ChessBoard` and asserts the final position is mate.
 - Settings overlay (key `s` at the mode menu only): `t` cycles `themeAt()`
   (each row previews the theme's six swatches: light/dark/last-move/capture,
   rendered with `bgcolor`),
