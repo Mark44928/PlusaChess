@@ -7,6 +7,8 @@
 A cool-looking terminal chess game built with C++17, FTXUI, and — as your
 opponent — Stockfish.
 
+![PlusaChess (terminal)](docs/screenshot-term.png)
+
 ![Board](docs/screenshot.txt)
 
 <!-- screenshots -->
