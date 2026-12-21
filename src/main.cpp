@@ -1250,6 +1250,10 @@ int main(int argc, char** argv) {
         // turn info does not clobber it.
         if (mode == Mode::VsAI && !gameOver && board.sideToMove() != humanSide)
             maybeAI();
+        // Battle: undoing a finished game resumes the fight from the restored
+        // position (no human side to move, so nothing else would restart it).
+        if (mode == Mode::Battle && !gameOver)
+            maybeBattle();
         statusMsg = "Move undone. " + turnStatus();
     };
 
@@ -1267,6 +1271,8 @@ int main(int argc, char** argv) {
         // recorded, reply not yet), let the engine reply again.
         if (mode == Mode::VsAI && !gameOver && board.sideToMove() != humanSide)
             maybeAI();
+        if (mode == Mode::Battle && !gameOver)
+            maybeBattle();
         statusMsg = "Move redone. " + turnStatus();
     };
 
