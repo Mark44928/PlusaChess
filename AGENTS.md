@@ -98,8 +98,11 @@ Makefile
   six of them streamer clones (Anny Cramling, Ritty Alien, Mevy Gotham, Rosy
   Rosen, Hiku Nakamura, Magey Carlsen); Ritty always opens the Alien Gambit
   (e4 d4 Nc3 Nxe4 Ng5 Nxf7) whenever it plays White, and the other clones
-  play their signatures as White too (Mevy Queen's Gambit, Rosy London,
-  Hiku Bongcloud, Anny 1.d4).
+  play their signatures too: Mevy Queen's Gambit as White (1.d4 2.c4) and
+  1...d5 vs 1.d4 as Black, Rosy London as White and the Stafford Gambit as
+  Black (1.e4 e5 2.Nf3 Nf6 3.Nxe5 Nc6 4.Nxc6 dxc6 5...Bc5 6...Bg4 7...Qh4),
+  Hiku the real Bongcloud (1.e4 2.Ke2), Anny 1.d4. Scripted book moves only
+  fire when legal; a deviating opponent falls through to Stockfish.
   Each bot talks Chess.com-style (bot chat: intro at game start, reactions to
   player moves, comments on its own moves, end lines on checkmate/draw;
   chatPct is the per-move chance — weak bots chatty, Nox 3% and mostly

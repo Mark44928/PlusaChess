@@ -989,6 +989,53 @@ int main(int argc, char** argv) {
         commitMove(m);
     };
 
+    // Scripted opening books for the streamer clones (both colours). Each
+    // book move is only played while it is legal in the current position, so
+    // the bot's gambit chat is backed by the actual gambit moves.
+    auto botBookMove = [&](const Bot& bot, Move& out) -> bool {
+        const bool white = board.sideToMove() == Side::White;
+        const char* const* bk = nullptr;
+        int maxSteps = 0;
+        if (white) {
+            if (bot.name == std::string("Ritty")) {
+                static const char* const kAlien[] = {"e2e4", "d2d4", "b1c3", "c3e4", "e4g5", "g5f7"};
+                bk = kAlien; maxSteps = 6;
+            } else if (bot.name == std::string("Mevy")) {
+                static const char* const kQG[] = {"d2d4", "c2c4"};
+                bk = kQG; maxSteps = 2;
+            } else if (bot.name == std::string("Rosy")) {
+                static const char* const kLondon[] = {"d2d4", "c1f4", "e2e3"};
+                bk = kLondon; maxSteps = 3;
+            } else if (bot.name == std::string("Hiku")) {
+                static const char* const kBongcloud[] = {"e2e4", "e1e2"};
+                bk = kBongcloud; maxSteps = 2;
+            } else if (bot.name == std::string("Anny")) {
+                static const char* const kD4[] = {"d2d4"};
+                bk = kD4; maxSteps = 1;
+            }
+        } else {
+            if (bot.name == std::string("Rosy") && !sans.empty() && sans[0] == "e4") {
+                static const char* const kStafford[] = {"e7e5", "g8f6", "b8c6", "d7c6", "f8c5", "c8g4", "d8h4"};
+                bk = kStafford; maxSteps = 7;
+            } else if (bot.name == std::string("Mevy") && !sans.empty() && sans[0] == "d4") {
+                static const char* const kQGD[] = {"d7d5"};
+                bk = kQGD; maxSteps = 1;
+            }
+        }
+        if (!bk) return false;
+        int step = -1;
+        if (white) {
+            if (sans.size() % 2 != 0 || static_cast<int>(sans.size()) > 2 * (maxSteps - 1)) return false;
+            step = static_cast<int>(sans.size() / 2);
+        } else {
+            if (sans.size() % 2 == 0) return false;
+            step = static_cast<int>((sans.size() - 1) / 2);
+        }
+        if (step < 0 || step >= maxSteps) return false;
+        if (!matchUciMove(bk[step], board.legalMoves(), out) || out.from.row < 0) return false;
+        return true;
+    };
+
     // The bot's reply, run from the Custom handler one loop iteration after
     // maybeAI deferred it (see maybeAI). Fib plays random legal moves without
     // any engine; blunder bots roll a random legal move before searching;
@@ -997,36 +1044,10 @@ int main(int argc, char** argv) {
         std::vector<Move> legal = board.legalMoves();
         if (legal.empty()) return;
         const Bot& bot = botAt(botIdx);
-        std::vector<const char*> bk;
-        int maxSteps = 0;
-        if (bot.name == std::string("Ritty")) {
-            bk = {"e2e4", "d2d4", "b1c3", "c3e4", "e4g5", "g5f7"};
-            maxSteps = 6;
-        } else if (bot.name == std::string("Mevy")) {
-            bk = {"d2d4", "c2c4"};
-            maxSteps = 2;
-        } else if (bot.name == std::string("Rosy")) {
-            bk = {"d2d4", "c1f4", "e2e3"};
-            maxSteps = 3;
-        } else if (bot.name == std::string("Hiku")) {
-            bk = {"f2f3", "e1f2"};
-            maxSteps = 2;
-        } else if (bot.name == std::string("Anny")) {
-            bk = {"d2d4"};
-            maxSteps = 1;
-        }
-        if (!bk.empty() && board.sideToMove() == Side::White &&
-            static_cast<int>(sans.size()) <= 2 * (maxSteps - 1) &&
-            sans.size() % 2 == 0) {
-            const int step = static_cast<int>(sans.size() / 2);
-            if (step >= 0 && step < maxSteps) {
-                Move bm{{-1, -1}, {-1, -1}};
-                if (matchUciMove(bk[step], board.legalMoves(), bm) &&
-                    bm.from.row >= 0) {
-                    commitMove(bm);
-                    return;
-                }
-            }
+        Move bm{{-1, -1}, {-1, -1}};
+        if (botBookMove(bot, bm)) {
+            commitMove(bm);
+            return;
         }
         static std::mt19937 rng((std::random_device())());
         auto randomLegal = [&]() -> Move {
@@ -1106,37 +1127,11 @@ int main(int argc, char** argv) {
         };
         if (o.kind == 0) {
             const Bot& bot = botAt(o.botIdx);
-            std::vector<const char*> bk;
-            int maxSteps = 0;
-            if (bot.name == std::string("Ritty")) {
-                bk = {"e2e4", "d2d4", "b1c3", "c3e4", "e4g5", "g5f7"};
-                maxSteps = 6;
-            } else if (bot.name == std::string("Mevy")) {
-                bk = {"d2d4", "c2c4"};
-                maxSteps = 2;
-            } else if (bot.name == std::string("Rosy")) {
-                bk = {"d2d4", "c1f4", "e2e3"};
-                maxSteps = 3;
-            } else if (bot.name == std::string("Hiku")) {
-                bk = {"f2f3", "e1f2"};
-                maxSteps = 2;
-            } else if (bot.name == std::string("Anny")) {
-                bk = {"d2d4"};
-                maxSteps = 1;
-            }
-            if (!bk.empty() && board.sideToMove() == Side::White &&
-                static_cast<int>(sans.size()) <= 2 * (maxSteps - 1) &&
-                sans.size() % 2 == 0) {
-                const int step = static_cast<int>(sans.size() / 2);
-                if (step >= 0 && step < maxSteps) {
-                    Move bm{{-1, -1}, {-1, -1}};
-                    if (matchUciMove(bk[step], board.legalMoves(), bm) &&
-                        bm.from.row >= 0) {
-                        commitMove(bm);
-                        maybeBattle();
-                        return;
-                    }
-                }
+            Move bm{{-1, -1}, {-1, -1}};
+            if (botBookMove(bot, bm)) {
+                commitMove(bm);
+                maybeBattle();
+                return;
             }
             if (bot.random ||
                 (bot.blunderPct > 0 &&
