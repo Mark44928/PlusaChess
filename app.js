@@ -1811,6 +1811,25 @@ function reviewAccuracy(before, after) {
   const d = Math.max(0, before - after);
   return Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * d * 100) - 3.1669));
 }
+function reviewBoardHtml(fen, from, to) {
+  const tmp = new Chess();
+  try { tmp.load(fen); } catch { return ""; }
+  const rows = state.orientation === "w" ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+  const cols = state.orientation === "w" ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+  let html = `<div class="review-board" role="img" aria-label="Board preview">`;
+  for (const r of rows) {
+    for (const c of cols) {
+      const sq = FILES[c] + (r + 1);
+      const piece = tmp.get(sq);
+      const light = (r + c) % 2 === 0;
+      const cls = `sq ${light ? "dark" : "light"}${sq === from || sq === to ? " last" : ""}`;
+      html += `<div class="${cls}" data-square="${sq}">`;
+      if (piece) html += `<img class="piece ${piece.color}" src="vendor/pieces/${piece.color}${piece.type.toUpperCase()}.svg" alt="">`;
+      html += `</div>`;
+    }
+  }
+  return html + `</div>`;
+}
 function reviewVerdict(loss, best) {
   if (best) return "Best";
   if (loss < 0.02) return "Excellent";
@@ -1892,7 +1911,7 @@ async function runGameReview() {
           }
         } catch { /* keep uci */ }
       }
-      plies.push({ san: sans[i], color, verdict, acc, evalText: reviewEval(fens[i + 1], after).text, bestSan, best, fen: fens[i + 1] });
+      plies.push({ san: sans[i], color, verdict, acc, evalText: reviewEval(fens[i + 1], after).text, bestSan, best, fen: fens[i + 1], from: hist[i].from, to: hist[i].to });
     }
     const avg = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
     const wa = avg(white.acc), ba = avg(black.acc);
@@ -1900,7 +1919,7 @@ async function runGameReview() {
     const pts = cpSeries.map((v, i) => `${Math.round((i / Math.max(1, cpSeries.length - 1)) * 100)},${Math.round(38 - (v / 10) * 34)}`).join(" ");
     const badge = (v) => `<span class="review-badge ${v.toLowerCase()}">${v}</span>`;
     const summary = (name, data, acc) => `<div class="review-player"><strong>${name}</strong><span class="acc">${acc.toFixed(1)}% accuracy</span><span> · Best ${data.counts.Best || 0} · Inaccuracies ${data.counts.Inaccuracy || 0} · Mistakes ${data.counts.Mistake || 0} · Blunders ${data.counts.Blunder || 0}</span></div>`;
-    const rows = plies.map((p, i) => `<tr><td class="review-move">${p.best ? "★" : ""} ${escHtml(p.san)}</td><td>${badge(p.verdict)}</td><td class="review-eval">${escHtml(p.evalText)}</td><td>${p.best ? "Best move" : "Best: " + escHtml(p.bestSan)}</td></tr>`).join("");
+    const rows = plies.map((p, i) => `<tr class="review-row" data-i="${i}" tabindex="0" role="button" aria-label="Preview move ${i + 1}: ${escHtml(p.san)}"><td class="review-move">${p.best ? "★" : ""} ${escHtml(p.san)}</td><td>${badge(p.verdict)}</td><td class="review-eval">${escHtml(p.evalText)}</td><td>${p.best ? "Best move" : "Best: " + escHtml(p.bestSan)}</td></tr>`).join("");
     const coach = wa > ba + 8 ? `White was sharper (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).` : ba > wa + 8 ? `Black was sharper (${ba.toFixed(0)}% vs ${wa.toFixed(0)}%).` : `Very close game (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).`;
     setOverlay(
       `<h2>🧠 Game Review</h2>
@@ -1908,10 +1927,31 @@ async function runGameReview() {
          <div class="review-summary">${summary("White", white, wa)}${summary("Black", black, ba)}</div>
          <p class="hint-line" style="margin:0">${escHtml(coach)} · ${plies.length} moves reviewed</p>
          <svg class="review-spark" viewBox="0 0 100 76" preserveAspectRatio="none" aria-label="Evaluation graph"><line x1="0" y1="38" x2="100" y2="38" stroke="#3b4f6b" stroke-width=".5"/><polyline points="${pts}" fill="none" stroke="var(--accent2)" stroke-width="1.6" stroke-linejoin="round"/></svg>
-         <div class="review-scroll"><table class="review-table"><thead><tr><th>Move</th><th>Verdict</th><th>Eval</th><th>Best</th></tr></thead><tbody>${rows}</tbody></table></div>
+         <div class="review-layout">
+           <div id="review-board-wrap"></div>
+           <div class="review-scroll"><table class="review-table"><thead><tr><th>Move</th><th>Verdict</th><th>Eval</th><th>Best</th></tr></thead><tbody>${rows}</tbody></table></div>
+         </div>
          <div class="row"><button id="review-close" class="primary">Close</button></div>
        </div>`,
-      (modal) => { modal.querySelector("#review-close").onclick = closeOverlay; }
+      (modal) => {
+        const boardWrap = modal.querySelector("#review-board-wrap");
+        const trs = [...modal.querySelectorAll(".review-row")];
+        const show = (idx) => {
+          const p = plies[idx];
+          if (!p || !boardWrap) return;
+          trs.forEach((tr) => tr.classList.toggle("sel", Number(tr.dataset.i) === idx));
+          boardWrap.innerHTML = reviewBoardHtml(p.fen, p.from, p.to);
+        };
+        trs.forEach((tr) => {
+          const idx = Number(tr.dataset.i);
+          tr.onclick = () => show(idx);
+          tr.onkeydown = (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); show(idx); }
+          };
+        });
+        if (trs.length) show(0);
+        modal.querySelector("#review-close").onclick = closeOverlay;
+      }
     );
     setStatus(`Game review complete — White ${wa.toFixed(0)}% · Black ${ba.toFixed(0)}%`, "ok");
   } catch (err) {

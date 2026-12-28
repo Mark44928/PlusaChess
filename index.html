@@ -187,7 +187,13 @@ body.no-anim .sq,body.no-anim .sq .piece,body.no-anim .evalbar>i{transition:none
 .review-spark{width:100%;height:80px;background:var(--panel2);border:1px solid var(--line);border-radius:10px}
 .review-progress{color:var(--muted);font-size:.84rem}
 .review-scroll{max-height:300px;overflow:auto}
-@media(max-width:520px){.review-summary{grid-template-columns:1fr}}
+.review-layout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:.75rem;align-items:start}
+.review-board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));aspect-ratio:1;width:100%;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.review-board .sq{cursor:default;aspect-ratio:1}
+.review-table tbody tr.review-row{cursor:pointer}
+.review-table tbody tr.review-row:hover{background:rgba(255,255,255,.04)}
+.review-table tbody tr.review-row.sel{background:rgba(96,165,250,.14)}
+@media(max-width:520px){.review-summary{grid-template-columns:1fr}.review-layout{grid-template-columns:1fr}.review-board{max-width:240px;margin:0 auto}}
 .move-list .empty{grid-column:1/-1;color:var(--dim);font-family:inherit;padding:.25rem 0}
 textarea.export{width:100%;min-height:190px;font-family:ui-monospace,monospace;font-size:12px;line-height:1.5}
 footer{padding:1rem;color:var(--dim);font-size:.78rem;text-align:center}
