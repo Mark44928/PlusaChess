@@ -7,6 +7,7 @@ const $$ = (sel) => [...document.querySelectorAll(sel)];
 const FILES = "abcdefgh";
 const WIN_LINES = new Set();
 const STORE_PUZZLES = "plusachess_web_puzzles";
+const STORE_PUZZLE_SESSION = "plusachess_web_puzzle_session";
 const KILO_BASE = "https://ai-gateway.kilo.ai/api/v1";
 const KILO_CACHE = "plusachess_kilo_models";
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -48,6 +49,8 @@ const state = {
   highlights: new Set(),
   hintBusy: false,
   analyseBusy: false,
+  reviewBusy: false,
+  reviewRun: 0,
   settings: loadSettings(),
 };
 
@@ -158,11 +161,62 @@ function saveSolved() {
     /* ignore */
   }
 }
+function loadPuzzleSession() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORE_PUZZLE_SESSION) || "null");
+    if (!raw || typeof raw !== "object") return null;
+    if (!Number.isInteger(raw.idx) || raw.idx < 0 || raw.idx >= PUZZLES.length) return null;
+    if (!Array.isArray(raw.moves) || !raw.moves.every((m) => typeof m === "string")) return null;
+    if (!Number.isInteger(raw.step) || raw.step < 0) return null;
+    return { idx: raw.idx, step: raw.step, moves: raw.moves.slice(0, 200) };
+  } catch {
+    return null;
+  }
+}
+function savePuzzleSession() {
+  if (state.mode !== "puzzle" || state.gameOver) return;
+  try {
+    localStorage.setItem(
+      STORE_PUZZLE_SESSION,
+      JSON.stringify({
+        idx: state.puzzleIdx,
+        step: state.puzzleStep,
+        moves: chess.history({ verbose: true }).map(moveToUci),
+      })
+    );
+  } catch {
+    /* ignore */
+  }
+}
+function clearPuzzleSession() {
+  try {
+    localStorage.removeItem(STORE_PUZZLE_SESSION);
+  } catch {
+    /* ignore */
+  }
+}
 
 function setStatus(text, kind = "") {
-  const el = $("#status");
-  el.textContent = text;
-  el.className = "status" + (kind ? " " + kind : "");
+  for (const sel of ["#status", "#status-mobile"]) {
+    const el = $(sel);
+    if (!el) continue;
+    el.textContent = text;
+    el.className = (sel === "#status-mobile" ? "status status-mobile" : "status") + (kind ? " " + kind : "");
+  }
+}
+const MODE_INFO = {
+  pvp: "Pass & Play — two players share this screen. Make a move, then hand over the device.",
+  bot: "VS Bot — play a computer opponent. Pick the bot and your colour below.",
+  blind: "Blindfold — the board is hidden. Type moves like e2e4 or Nf3 and press Play.",
+  battle: "Battle — watch two bots or Stockfish play each other. Press Start battle.",
+  puzzle: "Puzzles — find the winning move. Tap a piece, then a highlighted square. Progress saves automatically.",
+  kilo: "Kilo AI — chat with a free AI opponent. Pick a model and your colour below.",
+};
+function updateModeHelp() {
+  const el = $("#mode-help");
+  if (el) el.textContent = MODE_INFO[state.mode] || "";
+  const tips = $("#quick-tips");
+  if (tips) tips.style.display = state.mode === "blind" ? "none" : "";
 }
 function setChat(text) {
   $("#chat").textContent = text || "";
@@ -202,7 +256,8 @@ function updateEngineBadge() {
 
 let engineInitPromise = null;
 function ensureEngine() {
-  if (engineStatus === "ready") return Promise.resolve(true);
+  if (engineStatus === "ready" && engine.ready) return Promise.resolve(true);
+  if (engineStatus === "ready" && !engine.ready) engineStatus = "loading";
   if (engineStatus === "error") {
     if (Date.now() - engineFailedAt < 12000) return Promise.resolve(false);
     engineStatus = "loading";
@@ -477,7 +532,7 @@ async function playFallbackMove(gen, fen, reason) {
   if (await ensureEngine()) {
     if (gen !== state.gen || state.gameOver || chess.fen() !== fen) return false;
     try {
-      const res = await engine.bestMove(fen, { movetime: 700, timeoutMs: 12000 });
+      const res = await engine.bestMove(fen, { movetime: 600, timeoutMs: 5000 });
       if (gen === state.gen && !state.gameOver && chess.fen() === fen && res.uci && applyUci(res.uci)) {
         state.busy = false;
         setChat(`${reason} — Stockfish stepped in.`);
@@ -568,7 +623,7 @@ async function chooseBotMove(bot) {
       const res = await engine.bestMove(chess.fen(), {
         depth: bot.depth || 0,
         movetime: bot.moveTimeMs || (bot.depth ? 0 : 300),
-        timeoutMs: Math.max(5000, (bot.moveTimeMs || 300) + 5000),
+        timeoutMs: Math.min(7000, Math.max(3000, (bot.moveTimeMs || 300) + 2500)),
         eloLimit: bot.eloLimit,
         elo: bot.elo,
         skill: bot.skill,
@@ -855,7 +910,7 @@ function renderStatus() {
     state.kiloModels.length ? `${state.kiloModels.length} free` : "no free models";
   if (state.mode === "puzzle") {
     const p = PUZZLES[state.puzzleIdx];
-    $("#puzzle-info").textContent = `${p ? p.tier : ""} · ${state.puzzleSolved.has(state.puzzleIdx) ? "solved" : "unsolved"}`;
+    $("#puzzle-info").textContent = `${p ? p.tier : ""} · ${state.puzzleSolved.has(state.puzzleIdx) ? "solved" : "unsolved"} · ${state.puzzleSolved.size}/${PUZZLES.length} solved`;
   }
   if (!state.gameOver) {
     if (state.mode === "battle" && !state.battleRunning) {
@@ -882,6 +937,13 @@ function canUndoMove() {
   return chess.history().length > 0;
 }
 
+function syncReviewButtons() {
+  const locked = state.reviewBusy;
+  for (const sel of ["#btn-review", "#btn-review2"]) {
+    const b = $(sel);
+    if (b) b.disabled = locked || state.mode === "battle" &&!!state.battleRunning;
+  }
+}
 function syncAnalysisButtons() {
   const locked = state.hintBusy || state.analyseBusy;
   $("#btn-hint").disabled = locked || state.gameOver || state.mode === "battle" || state.mode === "puzzle";
@@ -897,6 +959,7 @@ function syncMobileBar() {
 }
 
 function renderAll() {
+  updateModeHelp();
   renderBoard();
   $("#btn-undo").disabled = !canUndoMove();
   $("#btn-redo").disabled = state.redo.length === 0 || state.mode === "battle" || state.mode === "puzzle" || state.busy;
@@ -906,6 +969,7 @@ function renderAll() {
   $("#battle-white").disabled = state.mode === "battle" && state.battleRunning;
   $("#battle-black").disabled = state.mode === "battle" && state.battleRunning;
   syncMobileBar();
+  syncReviewButtons();
   updateEngineBadge();
 }
 
@@ -1084,6 +1148,7 @@ function applyAndAfter(moveObj, byHuman = true) {
     state.lastMove = { from: m.from, to: m.to };
     state.redo = [];
     if (state.mode === "puzzle" && byHuman) state.puzzleStep += 1;
+    if (state.mode === "puzzle") savePuzzleSession();
     afterMove(byHuman);
     return true;
   } catch {
@@ -1331,12 +1396,18 @@ function submitTypedMove() {
 }
 
 // ── puzzle flow ──────────────────────────────────────────────────────────
-function startPuzzle(idx) {
+function startPuzzle(idx, resume = true) {
   state.gen += 1;
   state.games.puzzle = null;
   state.mode = "puzzle";
-  state.startFen = PUZZLES[((idx % PUZZLES.length) + PUZZLES.length) % PUZZLES.length].fen;
-  state.puzzleIdx = ((idx % PUZZLES.length) + PUZZLES.length) % PUZZLES.length;
+  $$("#modes button").forEach((b) => {
+    const active = b.dataset.mode === "puzzle";
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  const pidx = ((idx % PUZZLES.length) + PUZZLES.length) % PUZZLES.length;
+  state.startFen = PUZZLES[pidx].fen;
+  state.puzzleIdx = pidx;
   const psel = $("#puzzle-select");
   if (psel) psel.value = String(state.puzzleIdx);
   state.puzzleStep = 0;
@@ -1352,9 +1423,46 @@ function startPuzzle(idx) {
   clearTimeout(state.chatTimer);
   setChat("");
   resetAnalysis();
-  chess.load(PUZZLES[state.puzzleIdx].fen);
+  chess.load(PUZZLES[pidx].fen);
+  let resumed = false;
+  const session = resume ? loadPuzzleSession() : null;
+  if (session && session.idx === pidx) {
+    try {
+      for (const u of session.moves) {
+        const mv = uciToMove(u);
+        if (!mv) throw new Error("bad saved puzzle move");
+        const legal = findLegal(mv.from, mv.to, mv.promotion);
+        if (!legal) throw new Error("illegal saved puzzle move");
+        const promotion = mv.promotion || legal.promotion || undefined;
+        chess.move({ from: mv.from, to: mv.to, ...(promotion ? { promotion } : {}) });
+      }
+      const hist = chess.history({ verbose: true });
+      const last = hist[hist.length - 1];
+      state.lastMove = last ? { from: last.from, to: last.to } : null;
+      state.puzzleStep = Math.min(session.step, PUZZLES[pidx].solution.length);
+      resumed = state.puzzleStep > 0;
+    } catch {
+      chess.load(PUZZLES[pidx].fen);
+      state.puzzleStep = 0;
+      state.lastMove = null;
+    }
+  }
+  if (!resumed) clearPuzzleSession();
   renderAll();
-  setStatus(`${PUZZLES[state.puzzleIdx].title} — find the move.`, "warn");
+  if (resumed) {
+    savePuzzleSession();
+    if (state.puzzleStep >= PUZZLES[pidx].solution.length) {
+      puzzleSolvedNow();
+    } else if (state.puzzleStep % 2 === 1) {
+      puzzleAdvance();
+    } else {
+      setStatus(`Resumed ${PUZZLES[pidx].title} — your move.`, "ok");
+    }
+  } else {
+    savePuzzleSession();
+    setStatus(`${PUZZLES[pidx].title} — find the move.`, "warn");
+  }
+  updateModeHelp();
 }
 
 function puzzleSolvedNow() {
@@ -1364,6 +1472,7 @@ function puzzleSolvedNow() {
   state.busy = false;
   state.puzzleSolved.add(state.puzzleIdx);
   saveSolved();
+  clearPuzzleSession();
   populateSelectors();
   renderAll();
   setStatus(`Puzzle solved! (${p.tier})`, "ok");
@@ -1390,6 +1499,7 @@ function puzzleAdvance() {
         state.puzzleStep += 1;
         state.selected = null;
         renderAll();
+        savePuzzleSession();
         puzzleAdvance();
       } else {
         renderAll();
@@ -1427,7 +1537,7 @@ function newGame() {
   setChat("");
   resetAnalysis();
   if (state.mode === "puzzle") {
-    startPuzzle(state.puzzleIdx);
+    startPuzzle(state.puzzleIdx, false);
     return;
   }
   newChess();
@@ -1574,7 +1684,7 @@ async function runHint() {
       return;
     }
     setStatus("Stockfish is thinking…", "warn");
-    const res = await engine.bestMove(fen, { movetime: 450, timeoutMs: 12000 });
+    const res = await engine.bestMove(fen, { movetime: 400, timeoutMs: 4500 });
     if (gen !== state.gen || chess.fen() !== fen) return;
     if (res.uci) {
       const mv = uciToMove(res.uci);
@@ -1636,8 +1746,8 @@ async function runAnalyse() {
       return;
     }
     const res = await engine.bestMove(fen, {
-      movetime: 1200,
-      timeoutMs: 15000,
+      movetime: 900,
+      timeoutMs: 6000,
       onEval: (score) => {
         if (gen !== state.gen || chess.fen() !== fen) return;
         const live = evalReading(score, turnSide);
@@ -1668,6 +1778,153 @@ async function runAnalyse() {
   } finally {
     state.analyseBusy = false;
     syncAnalysisButtons();
+  }
+}
+
+function escHtml(v) {
+  return String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+function reviewEval(fen, score) {
+  const white = fen.split(" ")[1] === "w";
+  const sign = white ? 1 : -1;
+  if (!score) return { cp: 0, mate: null, text: "0.00" };
+  if ("mate" in score) {
+    const m = score.mate * sign;
+    return { cp: m > 0 ? 20000 : -20000, mate: m, text: m > 0 ? `M${m}` : `-M${Math.abs(m)}` };
+  }
+  const cp = (score.cp || 0) * sign;
+  return { cp, mate: null, text: `${cp >= 0 ? "+" : ""}${(cp / 100).toFixed(2)}` };
+}
+function reviewWin(score, fen, forWhite) {
+  if (!score) return 0.5;
+  const white = fen.split(" ")[1] === "w";
+  const sign = white ? 1 : -1;
+  if ("mate" in score) {
+    const m = score.mate * sign;
+    const whiteWins = m > 0;
+    return whiteWins === forWhite ? 1 : 0;
+  }
+  const cp = (score.cp || 0) * sign * (forWhite ? 1 : -1);
+  return 1 / (1 + Math.exp(-0.00368208 * cp));
+}
+function reviewAccuracy(before, after) {
+  const d = Math.max(0, before - after);
+  return Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * d * 100) - 3.1669));
+}
+function reviewVerdict(loss, best) {
+  if (best) return "Best";
+  if (loss < 0.02) return "Excellent";
+  if (loss < 0.05) return "Good";
+  if (loss < 0.10) return "Inaccuracy";
+  if (loss < 0.20) return "Mistake";
+  return "Blunder";
+}
+async function runGameReview() {
+  if (state.reviewBusy) return;
+  const hist = chess.history({ verbose: true });
+  if (!hist.length) {
+    setStatus("Play a few moves before running Game Review.", "warn");
+    return;
+  }
+  const gen = state.gen;
+  const runId = ++state.reviewRun;
+  state.reviewBusy = true;
+  syncReviewButtons();
+  const startFen = state.startFen || START_FEN;
+  const fens = [startFen];
+  const sans = [];
+  const ucis = [];
+  try {
+    const tmp = new Chess();
+    tmp.load(startFen);
+    for (const m of hist) {
+      sans.push(m.san);
+      ucis.push(moveToUci(m));
+      tmp.move(m.san);
+      fens.push(tmp.fen());
+    }
+    setOverlay(
+      `<h2>🧠 Game Review</h2><p class="review-progress" id="review-progress">Starting Stockfish…</p>
+       <div class="review-bar" style="height:6px;background:var(--panel2);border-radius:999px;overflow:hidden"><i id="review-fill" style="display:block;height:100%;width:0%;background:linear-gradient(90deg,var(--accent2),var(--accent));transition:width .15s"></i></div>
+       <div class="row" style="margin-top:.8rem"><button id="review-cancel">Cancel</button></div>`,
+      (modal) => { modal.querySelector("#review-cancel").onclick = () => { state.reviewRun += 1; state.reviewBusy = false; syncReviewButtons(); closeOverlay(); }; }
+    );
+    const ok = await ensureEngine();
+    if (!ok) throw new Error("Stockfish is unavailable in this browser.");
+    const evals = [];
+    const bests = [];
+    for (let i = 0; i < fens.length; i++) {
+      if (state.reviewRun !== runId || gen !== state.gen) return;
+      const progress = $(`#review-progress`);
+      if (progress) progress.textContent = `Analysing position ${i + 1} / ${fens.length}…`;
+      const fill = $("#review-fill");
+      if (fill) fill.style.width = `${Math.round((i / fens.length) * 100)}%`;
+      const res = await engine.bestMove(fens[i], { movetime: 220, timeoutMs: 3500 });
+      if (state.reviewRun !== runId || gen !== state.gen) return;
+      evals.push(res.evalScore);
+      bests.push(res.uci);
+    }
+    const plies = [];
+    const white = { acc: [], counts: {} };
+    const black = { acc: [], counts: {} };
+    for (let i = 0; i < hist.length; i++) {
+      const before = evals[i];
+      const after = evals[i + 1];
+      const color = fens[i].split(" ")[1] === "w" ? "w" : "b";
+      const wBefore = reviewWin(before, fens[i], color === "w");
+      const wAfter = reviewWin(after, fens[i + 1], color === "w");
+      const loss = Math.max(0, wBefore - wAfter);
+      const best = bests[i] && ucis[i] === bests[i];
+      const verdict = reviewVerdict(loss, best);
+      const acc = reviewAccuracy(wBefore, wAfter);
+      const side = color === "w" ? white : black;
+      side.acc.push(acc);
+      side.counts[verdict] = (side.counts[verdict] || 0) + 1;
+      let bestSan = bests[i] || "—";
+      if (bests[i]) {
+        const t = new Chess();
+        try {
+          t.load(fens[i]);
+          const mv = uciToMove(bests[i]);
+          if (mv) {
+            const legal = t.moves({ verbose: true }).find((x) => x.from === mv.from && x.to === mv.to && (!mv.promotion || x.promotion === mv.promotion));
+            if (legal) bestSan = legal.san;
+          }
+        } catch { /* keep uci */ }
+      }
+      plies.push({ san: sans[i], color, verdict, acc, evalText: reviewEval(fens[i + 1], after).text, bestSan, best, fen: fens[i + 1] });
+    }
+    const avg = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+    const wa = avg(white.acc), ba = avg(black.acc);
+    const cpSeries = evals.map((sc, i) => Math.max(-10, Math.min(10, reviewEval(fens[i], sc).cp / 100)));
+    const pts = cpSeries.map((v, i) => `${Math.round((i / Math.max(1, cpSeries.length - 1)) * 100)},${Math.round(38 - (v / 10) * 34)}`).join(" ");
+    const badge = (v) => `<span class="review-badge ${v.toLowerCase()}">${v}</span>`;
+    const summary = (name, data, acc) => `<div class="review-player"><strong>${name}</strong><span class="acc">${acc.toFixed(1)}% accuracy</span><span> · Best ${data.counts.Best || 0} · Inaccuracies ${data.counts.Inaccuracy || 0} · Mistakes ${data.counts.Mistake || 0} · Blunders ${data.counts.Blunder || 0}</span></div>`;
+    const rows = plies.map((p, i) => `<tr><td class="review-move">${p.best ? "★" : ""} ${escHtml(p.san)}</td><td>${badge(p.verdict)}</td><td class="review-eval">${escHtml(p.evalText)}</td><td>${p.best ? "Best move" : "Best: " + escHtml(p.bestSan)}</td></tr>`).join("");
+    const coach = wa > ba + 8 ? `White was sharper (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).` : ba > wa + 8 ? `Black was sharper (${ba.toFixed(0)}% vs ${wa.toFixed(0)}%).` : `Very close game (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).`;
+    setOverlay(
+      `<h2>🧠 Game Review</h2>
+       <div class="review-wrap">
+         <div class="review-summary">${summary("White", white, wa)}${summary("Black", black, ba)}</div>
+         <p class="hint-line" style="margin:0">${escHtml(coach)} · ${plies.length} moves reviewed</p>
+         <svg class="review-spark" viewBox="0 0 100 76" preserveAspectRatio="none" aria-label="Evaluation graph"><line x1="0" y1="38" x2="100" y2="38" stroke="#3b4f6b" stroke-width=".5"/><polyline points="${pts}" fill="none" stroke="var(--accent2)" stroke-width="1.6" stroke-linejoin="round"/></svg>
+         <div class="review-scroll"><table class="review-table"><thead><tr><th>Move</th><th>Verdict</th><th>Eval</th><th>Best</th></tr></thead><tbody>${rows}</tbody></table></div>
+         <div class="row"><button id="review-close" class="primary">Close</button></div>
+       </div>`,
+      (modal) => { modal.querySelector("#review-close").onclick = closeOverlay; }
+    );
+    setStatus(`Game review complete — White ${wa.toFixed(0)}% · Black ${ba.toFixed(0)}%`, "ok");
+  } catch (err) {
+    if (state.reviewRun === runId && gen === state.gen) {
+      const p = $("#review-progress");
+      if (p) p.textContent = "Review failed: " + err.message;
+      setStatus("Game review failed: " + err.message, "err");
+    }
+  } finally {
+    if (state.reviewRun === runId) {
+      state.reviewBusy = false;
+      syncReviewButtons();
+    }
   }
 }
 
@@ -1857,6 +2114,7 @@ function openSettings() {
 }
 
 function openHelp() {
+  const touch = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
   const shortcuts = [
     ["F", "Flip board"],
     ["←", "Undo move"],
@@ -1869,9 +2127,18 @@ function openHelp() {
     ["?", "Show this help"],
   ];
   setOverlay(
-    `<h2>Keyboard & mouse</h2>
-     <div class="shortcut-grid">${shortcuts.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join("")}</div>
-     <p class="hint-line" style="margin-top:.8rem">Drag pieces to move · right-click drag draws arrows (Ctrl red, Alt blue, Shift green) · right-click a square highlights it · click or drag to move.</p>
+    `<h2>How to play</h2>
+     <ol class="help-steps">
+       <li><strong>Pick a mode</strong> from the tabs at the top: Pass &amp; Play, VS Bot, Blindfold, Battle, Puzzles or Kilo AI.</li>
+       <li><strong>Move a piece:</strong> tap or click it, then tap a highlighted square. You can drag pieces too.</li>
+       <li><strong>Use the buttons under the board:</strong> New, Flip, Undo, Redo, Hint, Analyse and Resign. On phones these are in the bottom bar.</li>
+       <li><strong>Type a move</strong> in the move box if you prefer: <code>e2e4</code> or <code>Nf3</code>, then press Play.</li>
+     </ol>
+     <h2 style="margin-top:1rem">${touch ? "Touch controls" : "Keyboard & mouse"}</h2>
+     ${touch
+       ? `<p class="hint-line">Tap a piece then a highlighted square. Use the bottom bar for Undo, Flip, Hint and more. Long-press or use the move box for promotion choices.</p>`
+       : `<div class="shortcut-grid">${shortcuts.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join("")}</div>
+          <p class="hint-line" style="margin-top:.8rem">Drag pieces to move · right-click drag draws arrows (Ctrl red, Alt blue, Shift green) · right-click a square highlights it.</p>`}
      <div class="row"><button id="ov-close" class="primary">Got it</button></div>`,
     (modal) => {
       modal.querySelector("#ov-close").addEventListener("click", closeOverlay);
@@ -2063,6 +2330,8 @@ function wireEvents() {
   $("#btn-redo").addEventListener("click", redoMove);
   $("#btn-hint").addEventListener("click", runHint);
   $("#btn-analyse").addEventListener("click", runAnalyse);
+  $("#btn-review").addEventListener("click", runGameReview);
+  $("#btn-review2").addEventListener("click", runGameReview);
   $("#btn-resign").addEventListener("click", resign);
   $("#btn-move").addEventListener("click", submitTypedMove);
   $("#move-input").addEventListener("keydown", (e) => {
@@ -2146,11 +2415,41 @@ function wireEvents() {
   });
 }
 
+function maybeShowWelcome() {
+  try {
+    if (localStorage.getItem("plusachess_seen_welcome") === "1") return;
+    localStorage.setItem("plusachess_seen_welcome", "1");
+  } catch {
+    /* ignore */
+  }
+  setOverlay(
+    `<h2>Welcome to PlusaChess</h2>
+     <p class="hint-line" style="margin-top:0">Pick a mode, then tap a piece and a highlighted square to move.</p>
+     <div class="welcome-grid">
+       <button class="mode-card" data-mode-start="pvp"><strong>🎮 Pass &amp; Play</strong><span>Two players, one screen</span></button>
+       <button class="mode-card" data-mode-start="bot"><strong>🤖 VS Bot</strong><span>Play Stockfish</span></button>
+       <button class="mode-card" data-mode-start="puzzle"><strong>🧩 Puzzles</strong><span>Solve tactical positions</span></button>
+       <button class="mode-card" data-mode-start="blind"><strong>🕶 Blindfold</strong><span>Type your moves</span></button>
+     </div>
+     <div class="row" style="margin-top:.8rem"><button id="ov-close" class="primary">Let's play</button></div>`,
+    (modal) => {
+      modal.querySelector("#ov-close").addEventListener("click", closeOverlay);
+      modal.querySelectorAll("[data-mode-start]").forEach((b) =>
+        b.addEventListener("click", () => {
+          closeOverlay();
+          setMode(b.dataset.modeStart);
+        })
+      );
+    }
+  );
+}
+
 // boot
 populateSelectors();
 wireEvents();
 applySettings();
 renderAll();
 updateEngineBadge();
+maybeShowWelcome();
 // Warm up Stockfish in the background so the first bot move/hint is instant.
 ensureEngine();

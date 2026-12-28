@@ -23,7 +23,24 @@ export class Stockfish {
   }
 
   _post(msg) {
+    if (!this.worker) return;
     this.worker.postMessage(msg);
+  }
+
+  _hardReset() {
+    this.ready = false;
+    this.options = {};
+    this._initPromise = null;
+    const worker = this.worker;
+    this.worker = null;
+    const pending = this.waiters.slice();
+    this.waiters = [];
+    for (const w of pending) {
+      try { w.reject?.(new Error("Stockfish restarted")); } catch { /* ignore */ }
+    }
+    if (worker) {
+      try { worker.terminate(); } catch { /* ignore */ }
+    }
   }
 
   _onMessage(raw) {
@@ -107,10 +124,10 @@ export class Stockfish {
       if (this.onError) this.onError(err);
     };
     try {
-      const uciok = this._waitFor((t) => t.trim() === "uciok", 30000);
+      const uciok = this._waitFor((t) => t.trim() === "uciok", 15000);
       this._post("uci");
       await uciok;
-      const readyok = this._waitFor((t) => t.trim() === "readyok", 30000);
+      const readyok = this._waitFor((t) => t.trim() === "readyok", 15000);
       this._post("isready");
       await readyok;
       this.ready = true;
@@ -134,11 +151,12 @@ export class Stockfish {
       this._setOption("UCI_LimitStrength", "false");
       this._setOption("Skill Level", Math.max(0, Math.min(20, Math.round(opts.skill ?? 20))));
     }
-    if (opts.threads) this._setOption("Threads", Math.min(4, opts.threads));
-    if (opts.hashMb) this._setOption("Hash", Math.min(256, opts.hashMb));
+    if (opts.threads && opts.threads > 1) this._setOption("Threads", Math.min(4, opts.threads));
+    if (opts.hashMb) this._setOption("Hash", Math.min(64, opts.hashMb));
     this.evalScore = null;
     this.onEval = typeof opts.onEval === "function" ? opts.onEval : null;
-    const best = this._waitFor((t) => t.startsWith("bestmove "), opts.timeoutMs || 15000);
+    const timeoutMs = opts.timeoutMs || 8000;
+    const best = this._waitFor((t) => t.startsWith("bestmove "), timeoutMs);
     this._post(`position fen ${fen}`);
     const go = [];
     if (opts.depth) go.push(`depth ${Math.max(1, Math.round(opts.depth))}`);
@@ -147,11 +165,13 @@ export class Stockfish {
     try {
       return await best;
     } catch (err) {
+      const timedOut = /timed out/i.test(String(err && err.message));
       try {
         this._post("stop");
       } catch {
         /* ignore */
       }
+      if (timedOut) this._hardReset();
       throw err;
     } finally {
       this.onEval = null;
@@ -173,7 +193,7 @@ export class Stockfish {
   }
 
   async analyse(fen, opts = {}) {
-    const cfg = typeof opts === "number" ? { movetime: 1000, timeoutMs: 15000 } : { movetime: 1200, timeoutMs: 15000, ...opts };
+    const cfg = typeof opts === "number" ? { movetime: 900, timeoutMs: 6000 } : { movetime: 900, timeoutMs: 6000, ...opts };
     return this.bestMove(fen, cfg);
   }
 }

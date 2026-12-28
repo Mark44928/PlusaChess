@@ -6,6 +6,8 @@
 <title>PlusaChess — Web</title>
 <meta name="description" content="PlusaChess in the browser: pass & play, bots, blindfold, battle mode, puzzles, Stockfish analysis and Kilo AI.">
 <link rel="canonical" href="https://mark44928.github.io/PlusaChess/">
+<link rel="preload" href="vendor/stockfish.wasm" as="fetch" type="application/wasm" crossorigin>
+<link rel="preload" href="vendor/stockfish.js" as="script">
 <style>
 :root{
   --bg:#0c1118;--bg2:#111925;--panel:#151e2b;--panel2:#1c2838;--panel3:#243246;
@@ -121,6 +123,18 @@ body.no-anim .sq,body.no-anim .sq .piece,body.no-anim .evalbar>i{transition:none
 .status.warn{color:var(--accent2)}
 .status.err{color:var(--err)}
 .status.ok{color:var(--ok)}
+.status-mobile{display:none;margin:.2rem 0 .35rem;padding:.5rem .65rem;border:1px solid var(--line);border-radius:10px;background:var(--panel2);font-size:.9rem;text-align:center}
+.mode-help{margin:.55rem 0 0;color:var(--muted);font-size:.82rem;line-height:1.45}
+.quick-tips{display:grid;gap:.18rem;margin-top:.65rem;padding:.6rem .7rem;border:1px dashed var(--line);border-radius:10px;background:rgba(255,255,255,.025);color:var(--muted);font-size:.78rem}
+.quick-tips strong{color:var(--fg);font-size:.78rem;letter-spacing:.02em}
+.quick-tips em{color:var(--accent2);font-style:normal;font-weight:700}
+.help-steps{margin:.4rem 0 0;padding-left:1.2rem;display:grid;gap:.35rem;font-size:.9rem;color:var(--muted)}
+.help-steps strong{color:var(--fg)}
+.welcome-grid{display:grid;grid-template-columns:1fr 1fr;gap:.55rem;margin-top:.8rem}
+.mode-card{display:flex;flex-direction:column;align-items:flex-start;gap:.25rem;padding:.75rem;text-align:left;min-height:76px;background:var(--panel2);border-color:var(--line)}
+.mode-card strong{font-size:.94rem;color:var(--fg)}
+.mode-card span{font-size:.76rem;color:var(--muted);font-weight:500}
+@media(max-width:520px){.welcome-grid{grid-template-columns:1fr}.mode-card{min-height:62px}}
 .chat{min-height:1.35em;color:var(--accent2);font-style:italic;margin-top:.15rem;font-size:.9rem}
 .pills{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.5rem}
 .pill{display:inline-flex;align-items:center;gap:.25rem;padding:.16rem .55rem;border:1px solid var(--line);border-radius:999px;font-size:.73rem;color:var(--muted);background:var(--panel2)}
@@ -153,6 +167,27 @@ body.no-anim .sq,body.no-anim .sq .piece,body.no-anim .evalbar>i{transition:none
 .shortcut-grid{display:grid;grid-template-columns:auto 1fr;gap:.38rem .9rem;font-size:.86rem;margin:.6rem 0}
 .shortcut-grid kbd{font-family:ui-monospace,monospace;background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:.08rem .4rem;justify-self:start}
 .shortcut-grid span:nth-child(even){color:var(--muted)}
+.review-wrap{display:grid;gap:.65rem}
+.review-summary{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+.review-player{padding:.55rem .65rem;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+.review-player strong{display:block;font-size:.86rem}
+.review-player span{font-size:.78rem;color:var(--muted)}
+.review-player .acc{font-size:1.15rem;font-weight:800;color:var(--accent2)}
+.review-table{width:100%;border-collapse:collapse;font-size:.82rem}
+.review-table th{text-align:left;color:var(--muted);font-weight:700;border-bottom:1px solid var(--line);padding:.35rem .4rem}
+.review-table td{padding:.32rem .4rem;border-bottom:1px solid rgba(255,255,255,.05);vertical-align:top}
+.review-move{font-family:ui-monospace,monospace;font-weight:700}
+.review-eval{font-family:ui-monospace,monospace;color:var(--muted);white-space:nowrap}
+.review-badge{display:inline-block;padding:.1rem .4rem;border-radius:999px;font-size:.72rem;font-weight:800;white-space:nowrap}
+.review-badge.best,.review-badge.excellent{background:rgba(74,222,128,.14);color:var(--ok)}
+.review-badge.good{background:rgba(96,165,250,.14);color:var(--info)}
+.review-badge.inaccuracy{background:rgba(251,191,36,.14);color:var(--accent2)}
+.review-badge.mistake{background:rgba(251,146,60,.16);color:#fb923c}
+.review-badge.blunder{background:rgba(248,113,113,.16);color:var(--err)}
+.review-spark{width:100%;height:80px;background:var(--panel2);border:1px solid var(--line);border-radius:10px}
+.review-progress{color:var(--muted);font-size:.84rem}
+.review-scroll{max-height:300px;overflow:auto}
+@media(max-width:520px){.review-summary{grid-template-columns:1fr}}
 .move-list .empty{grid-column:1/-1;color:var(--dim);font-family:inherit;padding:.25rem 0}
 textarea.export{width:100%;min-height:190px;font-family:ui-monospace,monospace;font-size:12px;line-height:1.5}
 footer{padding:1rem;color:var(--dim);font-size:.78rem;text-align:center}
@@ -173,6 +208,7 @@ body{-webkit-tap-highlight-color:transparent;overscroll-behavior-y:contain}
 }
 
 @media(max-width:899px){
+  .status-mobile{display:block}
   .layout{grid-template-columns:1fr;padding:.6rem;gap:.8rem;padding-left:max(.6rem,env(safe-area-inset-left));padding-right:max(.6rem,env(safe-area-inset-right))}
   .layout>div:first-child{width:100%;max-width:min(100%,var(--board-max,560px));margin:0 auto}
   .side{width:100%;max-width:700px;margin:0 auto}
@@ -270,6 +306,7 @@ body{-webkit-tap-highlight-color:transparent;overscroll-behavior-y:contain}
         <span><span class="who">Opponent</span> <span class="meta" id="player-top-meta"></span></span>
         <span class="captured" id="captured-top"></span>
       </div>
+      <div class="status status-mobile" id="status-mobile" role="status" aria-live="polite">Ready</div>
       <div class="board-shell"><div class="board" id="board" role="grid" aria-label="Chess board"></div><svg class="arrows" id="board-arrows" viewBox="0 0 8 8" preserveAspectRatio="none" aria-hidden="true"></svg></div>
       <div class="player-bar" id="player-bottom">
         <span class="avatar">♙</span>
@@ -284,13 +321,14 @@ body{-webkit-tap-highlight-color:transparent;overscroll-behavior-y:contain}
         <button id="btn-redo" title="Redo move">↷ Redo</button>
         <button id="btn-hint" title="Ask Stockfish for a hint">💡 Hint</button>
         <button id="btn-analyse" title="Analyse with Stockfish">📊 Analyse</button>
+        <button id="btn-review" title="Review the whole game with Stockfish">🧠 Review</button>
         <button id="btn-resign" title="Resign the game">🏳 Resign</button>
       </div>
       <div class="input-row">
         <input type="text" id="move-input" placeholder="Type a move: e2e4 or Nf3" autocomplete="off" aria-label="Move input">
         <button id="btn-move" class="primary">▶ Play</button>
       </div>
-      <div class="hint-line">Click or drag pieces · right-click drag draws arrows · right-click square highlights</div>
+      <div class="hint-line">Tap a piece, then tap a highlighted square. Drag works too. On desktop, right-drag draws arrows.</div>
     </div>
   </div>
 
@@ -303,6 +341,13 @@ body{-webkit-tap-highlight-color:transparent;overscroll-behavior-y:contain}
         <span class="pill" id="mode-pill">Pass &amp; Play</span>
         <span class="pill" id="turn-pill">White to move</span>
         <span class="pill" id="bot-pill"></span>
+      </div>
+      <p class="mode-help" id="mode-help"></p>
+      <div class="quick-tips" id="quick-tips">
+        <strong>How to move</strong>
+        <span>1. Tap or click a piece.</span>
+        <span>2. Tap a highlighted square to move or capture.</span>
+        <span>3. Press <em>?</em> for all controls and rules.</span>
       </div>
       <div class="row" id="bot-row" style="display:none">
         <label for="bot-select">Bot</label>
@@ -348,6 +393,7 @@ body{-webkit-tap-highlight-color:transparent;overscroll-behavior-y:contain}
         <button id="btn-fen">🔧 FEN</button>
         <button id="btn-import">📥 Import</button>
         <button id="btn-copy">📋 Copy PGN</button>
+        <button id="btn-review2" class="primary">🧠 Game Review</button>
       </div>
     </div>
   </div>
