@@ -8,6 +8,24 @@ const FILES = "abcdefgh";
 const WIN_LINES = new Set();
 const STORE_PUZZLES = "plusachess_web_puzzles";
 const STORE_PUZZLE_SESSION = "plusachess_web_puzzle_session";
+const PUZZLE_ORDER_VERSION = 2;
+const PUZZLE_OLD_TO_NEW = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 25, 20, 43, 48, 21, 22, 44, 26, 45, 46, 23, 24, 47, 27];
+function migratePuzzleProgress() {
+  try {
+    if (localStorage.getItem("plusachess_web_puzzle_order") === String(PUZZLE_ORDER_VERSION)) return;
+    const raw = JSON.parse(localStorage.getItem(STORE_PUZZLES) || "[]");
+    if (Array.isArray(raw)) {
+      const mapped = [...new Set(raw.filter(Number.isInteger).map((i) => PUZZLE_OLD_TO_NEW[i]).filter(Number.isInteger))];
+      localStorage.setItem(STORE_PUZZLES, JSON.stringify(mapped));
+    }
+    const session = JSON.parse(localStorage.getItem(STORE_PUZZLE_SESSION) || "null");
+    if (session && Number.isInteger(session.idx) && PUZZLE_OLD_TO_NEW[session.idx] !== undefined) {
+      session.idx = PUZZLE_OLD_TO_NEW[session.idx];
+      localStorage.setItem(STORE_PUZZLE_SESSION, JSON.stringify(session));
+    }
+    localStorage.setItem("plusachess_web_puzzle_order", String(PUZZLE_ORDER_VERSION));
+  } catch { /* ignore storage errors */ }
+}
 const KILO_BASE = "https://ai-gateway.kilo.ai/api/v1";
 const KILO_CACHE = "plusachess_kilo_models";
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -148,6 +166,7 @@ function syncSoundButton() {
 }
 
 function loadSolved() {
+  migratePuzzleProgress();
   try {
     const raw = JSON.parse(localStorage.getItem(STORE_PUZZLES) || "[]");
     if (!Array.isArray(raw)) return new Set();

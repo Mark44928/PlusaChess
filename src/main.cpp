@@ -176,7 +176,7 @@ const char* const kTips[] = {
     "[d] at the menu picks the bot (Fib 0 Elo .. Nox max).",
     "Menu s: c switches playing White or Black vs the bot.",
     "[4] Battle: pick two opponents and watch them play.",
-    "[5] Puzzles: 50 mates, Easy 1-20, Medium 21-35, Hard 36-50.",
+    "[5] Puzzles: 64 tactics, mates and endgames, Easy/Medium/Hard.",
 };
 constexpr int kTipCount = 16;
 
@@ -246,14 +246,30 @@ int loadBot() { return loadSettingInt("bot.txt", kDefaultBot, kBotCount); }
 void saveBot(int idx) { saveSettingInt("bot.txt", idx); }
 int loadSide() { return loadSettingInt("side.txt", 0, 2); }  // 0 = White, 1 = Black
 void saveSide(int idx) { saveSettingInt("side.txt", idx); }
+void saveSolvedMask(unsigned long long v);
 unsigned long long loadSolvedMask() {
     const std::string p = settingPath("puzzles.txt");
     if (p.empty()) return 0;
     FILE* f = std::fopen(p.c_str(), "r");
     if (!f) return 0;
+    char line[128] = {0};
     unsigned long long v = 0;
-    if (std::fscanf(f, "%llu", &v) != 1) v = 0;
+    bool migrated = false;
+    if (std::fgets(line, sizeof line, f)) {
+        if (std::sscanf(line, "v2 %llu", &v) == 1) {
+            migrated = true;
+        } else if (std::sscanf(line, "%llu", &v) != 1) {
+            v = 0;
+        }
+    }
     std::fclose(f);
+    if (!migrated) {
+        unsigned long long mapped = 0;
+        for (int i = 0; i < kPuzzleCount && i < 64; ++i)
+            if (v & (1ULL << i)) mapped |= (1ULL << kPuzzleOldToNew[i]);
+        v = mapped;
+        saveSolvedMask(v);
+    }
     return v;
 }
 void saveSolvedMask(unsigned long long v) {
@@ -263,7 +279,7 @@ void saveSolvedMask(unsigned long long v) {
     std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
     if (ec) return;
     if (FILE* f = std::fopen(p.c_str(), "w")) {
-        std::fprintf(f, "%llu\n", v);
+        std::fprintf(f, "v2 %llu\n", v);
         std::fclose(f);
     }
 }
@@ -297,7 +313,7 @@ int main(int argc, char** argv) {
                 << "'make engine' or any stockfish on PATH)  "
                 << "[3] blindfold (board hidden, type moves; same bot roster)\n"
                 << "[4] battle - pick two opponents (bot / Stockfish) and watch\n"
-                << "[5] puzzles - 50 mates: Easy 1-20, Medium 21-35, Hard 36-50\n"
+                << "[5] puzzles - 64 tactics, mates and endgames\n"
                 << "\n"
                 << "In game:\n"
                 << "  Arrows + Enter    the easy way: select a piece, move to a marked square\n"
@@ -839,7 +855,7 @@ int main(int argc, char** argv) {
         resultStr.clear();
         resultTag = "*";
         statusMsg = "Puzzle #" + std::to_string(puzzleIdx + 1) + " (" + p.tier +
-                    ") - mate in " + std::to_string((p.moves + 1) / 2) +
+                    ") - " + puzzleGoal(p) +
                     ": White to move. [r]etry [p]ick [m]enu";
         moveError = false;
     };
@@ -951,8 +967,7 @@ int main(int argc, char** argv) {
                     saveSolvedMask(puzzleSolved);
                     return;
                 }
-                const int remaining = (p.moves - puzzleStep + 1) / 2;
-                statusMsg = "Correct! Your move - mate in " + std::to_string(remaining) + ".";
+                statusMsg = "Correct! Your move - " + puzzleGoal(p) + ".";
                 moveError = false;
             } else {
                 ++puzzleStep;
@@ -1596,8 +1611,8 @@ int main(int argc, char** argv) {
             int solvedCount = 0;
             for (int i = 0; i < kPuzzleCount; ++i)
                 if (puzzleSolved & (1ULL << i)) ++solvedCount;
-            lines.push_back(text("Chess puzzles - 50 mates") | bold | color(Color::YellowLight));
-            lines.push_back(text(std::to_string(solvedCount) + "/50 solved - Easy 1-20, Medium 21-35, Hard 36-50") | dim);
+            lines.push_back(text("Chess puzzles - 64 tactics, mates and endgames") | bold | color(Color::YellowLight));
+            lines.push_back(text(std::to_string(solvedCount) + "/64 solved - Easy/Medium/Hard") | dim);
             lines.push_back(separator());
             if (puzzleSel < puzzleScroll) puzzleScroll = puzzleSel;
             if (puzzleSel >= puzzleScroll + kVisible) puzzleScroll = puzzleSel - kVisible + 1;
@@ -1609,7 +1624,7 @@ int main(int argc, char** argv) {
                                   std::to_string(i + 1) + "  " + p.tier;
                 if (std::string(p.tier) == "Easy") row += "    ";
                 else if (std::string(p.tier) == "Medium") row += "  ";
-                row += "  mate in " + std::to_string((p.moves + 1) / 2) +
+                row += "  " + puzzleGoal(p) +
                        (solved ? "  [solved]" : "");
                 lines.push_back(i == puzzleSel
                     ? text(row) | bold | color(Color::CyanLight)

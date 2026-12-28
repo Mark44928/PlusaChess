@@ -113,13 +113,15 @@ static void checkBots() {
 }
 
 static void checkPuzzles() {
-    assert(kPuzzleCount == 50);
+    assert(kPuzzleCount == 64);
+    int lastTier = 0;
     for (int i = 0; i < kPuzzleCount; ++i) {
         const Puzzle& p = puzzleAt(i);
         const std::string tier = p.tier;
-        if (i < 20) assert(tier == "Easy" && p.moves == 1);
-        else if (i < 35) assert(tier == "Medium" && p.moves == 3);
-        else assert(tier == "Hard" && p.moves == 5);
+        const int rank = tier == "Easy" ? 1 : tier == "Medium" ? 2 : tier == "Hard" ? 3 : 0;
+        assert(rank >= lastTier);
+        lastTier = rank;
+        assert(p.moves >= 1 && p.moves <= 5 && (p.moves & 1) == 1);
         ChessBoard pb;
         assert(pb.setFen(p.fen));
         assert(pb.sideToMove() == Side::White);
@@ -129,7 +131,8 @@ static void checkPuzzles() {
             assert(matchUciMove(p.solution[k], pb.legalMoves(), m));
             pb.makeMove(m);
         }
-        assert(pb.isCheckmate(pb.sideToMove()));
+        if (std::string(p.title).find("mate in") != std::string::npos)
+            assert(pb.isCheckmate(pb.sideToMove()));
     }
     assert(puzzleAt(kPuzzleCount).fen == puzzleAt(0).fen);
 }

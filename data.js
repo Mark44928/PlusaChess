@@ -180,9 +180,85 @@ export const PUZZLES = [
   ]
  },
  {
+  "fen": "4k3/4q3/3K4/8/8/8/8/4R3 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 21 - Easy (pin the queen to the king)",
+  "moves": 1,
+  "solution": [
+   "e1e7"
+  ]
+ },
+ {
+  "fen": "4k3/8/8/4q3/8/8/8/4R1K1 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 22 - Easy (take the hanging queen)",
+  "moves": 1,
+  "solution": [
+   "e1e5"
+  ]
+ },
+ {
+  "fen": "1r5k/1KP5/8/8/8/8/8/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 23 - Easy (promote capturing the rook)",
+  "moves": 1,
+  "solution": [
+   "c7b8q"
+  ]
+ },
+ {
+  "fen": "5k2/7r/8/8/8/3B4/8/4K3 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 24 - Easy (bishop takes the loose rook)",
+  "moves": 1,
+  "solution": [
+   "d3h7"
+  ]
+ },
+ {
+  "fen": "8/P7/2K5/8/8/8/8/6k1 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 25 - Easy (promote the passed pawn)",
+  "moves": 1,
+  "solution": [
+   "a7a8q"
+  ]
+ },
+ {
+  "fen": "r3k3/8/8/1N6/8/8/8/4K3 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 26 - Easy (fork the king and rook)",
+  "moves": 3,
+  "solution": [
+   "b5c7",
+   "e8d7",
+   "c7a8"
+  ]
+ },
+ {
+  "fen": "7k/8/3q3N/8/8/8/8/4K3 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 27 - Easy (knight fork on king and queen)",
+  "moves": 3,
+  "solution": [
+   "h6f7",
+   "h8g8",
+   "f7d6"
+  ]
+ },
+ {
+  "fen": "7k/8/1r3r2/8/5N2/8/8/4K3 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 28 - Medium (knight forks both rooks)",
+  "moves": 1,
+  "solution": [
+   "f4d5"
+  ]
+ },
+ {
   "fen": "1Q6/3P4/5p2/8/4R3/1KPk4/6R1/8 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 21 - Medium (mate in 2)",
+  "title": "Puzzle 29 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "e4d4",
@@ -193,7 +269,7 @@ export const PUZZLES = [
  {
   "fen": "7R/4p3/5k2/Q7/BP6/8/7B/2K5 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 22 - Medium (mate in 2)",
+  "title": "Puzzle 30 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "a5e5",
@@ -204,7 +280,7 @@ export const PUZZLES = [
  {
   "fen": "8/2p5/1Q3K1P/8/1P6/pB6/2R2pk1/8 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 23 - Medium (mate in 2)",
+  "title": "Puzzle 31 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "b6f2",
@@ -215,7 +291,7 @@ export const PUZZLES = [
  {
   "fen": "8/8/8/6B1/1k6/2R5/1P4pQ/4KR2 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 24 - Medium (mate in 2)",
+  "title": "Puzzle 32 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "h2b8",
@@ -226,7 +302,7 @@ export const PUZZLES = [
  {
   "fen": "8/3K4/4p2p/6P1/8/6Q1/6pB/Bk6 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 25 - Medium (mate in 2)",
+  "title": "Puzzle 33 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "g3b3",
@@ -237,7 +313,7 @@ export const PUZZLES = [
  {
   "fen": "8/5P2/3p4/1K1p2Q1/6Bp/5R2/1P6/k7 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 26 - Medium (mate in 2)",
+  "title": "Puzzle 34 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "g5c1",
@@ -248,7 +324,7 @@ export const PUZZLES = [
  {
   "fen": "3BK1k1/1pP5/1Q4p1/8/8/4P3/8/2R5 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 27 - Medium (mate in 2)",
+  "title": "Puzzle 35 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "b6g6",
@@ -259,7 +335,7 @@ export const PUZZLES = [
  {
   "fen": "2B5/k2KP1p1/4B3/8/3R4/8/8/5Q2 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 28 - Medium (mate in 2)",
+  "title": "Puzzle 36 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "f1a6",
@@ -270,7 +346,7 @@ export const PUZZLES = [
  {
   "fen": "2Q5/8/8/8/8/B7/Kp1k2P1/4R3 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 29 - Medium (mate in 2)",
+  "title": "Puzzle 37 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "a3b4",
@@ -281,7 +357,7 @@ export const PUZZLES = [
  {
   "fen": "8/2P2B2/1K5k/8/3p4/3p3p/B4Q2/8 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 30 - Medium (mate in 2)",
+  "title": "Puzzle 38 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "f2f6",
@@ -292,7 +368,7 @@ export const PUZZLES = [
  {
   "fen": "8/8/8/1ppQ4/1k3KP1/R1p5/P7/2R2B2 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 31 - Medium (mate in 2)",
+  "title": "Puzzle 39 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "c1b1",
@@ -303,7 +379,7 @@ export const PUZZLES = [
  {
   "fen": "4R3/2p5/Q6K/3k4/3B4/2P2p2/2p5/8 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 32 - Medium (mate in 2)",
+  "title": "Puzzle 40 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "a6b5",
@@ -314,7 +390,7 @@ export const PUZZLES = [
  {
   "fen": "K7/p7/8/4k3/2Pp2QR/B7/7p/2R5 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 33 - Medium (mate in 2)",
+  "title": "Puzzle 41 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "h4h5",
@@ -325,7 +401,7 @@ export const PUZZLES = [
  {
   "fen": "3k4/Q1p4p/R7/8/2P2R2/1R1K4/8/8 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 34 - Medium (mate in 2)",
+  "title": "Puzzle 42 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "b3b8",
@@ -336,7 +412,7 @@ export const PUZZLES = [
  {
   "fen": "5KB1/3R1Q2/8/1R6/8/p3P3/p5k1/8 w - - 0 1",
   "tier": "Medium",
-  "title": "Puzzle 35 - Medium (mate in 2)",
+  "title": "Puzzle 43 - Medium (mate in 2)",
   "moves": 3,
   "solution": [
    "b5g5",
@@ -345,9 +421,73 @@ export const PUZZLES = [
   ]
  },
  {
+  "fen": "8/8/4q3/4k3/8/8/8/R6K w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 44 - Medium (skewer the queen)",
+  "moves": 3,
+  "solution": [
+   "a1e1",
+   "e5f5",
+   "e1e6"
+  ]
+ },
+ {
+  "fen": "8/8/1r1k4/8/2P5/1N6/8/7K w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 45 - Medium (pawn fork wins the rook)",
+  "moves": 3,
+  "solution": [
+   "c4c5",
+   "d6e6",
+   "c5b6"
+  ]
+ },
+ {
+  "fen": "7r/6k1/8/8/8/8/8/2B1K3 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 46 - Medium (bishop skewer on king and rook)",
+  "moves": 3,
+  "solution": [
+   "c1b2",
+   "g7g6",
+   "b2h8"
+  ]
+ },
+ {
+  "fen": "3q3k/8/8/8/8/8/8/K3R3 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 47 - Medium (rook fork on king and queen)",
+  "moves": 3,
+  "solution": [
+   "e1e8",
+   "h8g7",
+   "e8d8"
+  ]
+ },
+ {
+  "fen": "8/4k3/8/4K3/4P3/8/8/8 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 48 - Hard (take the opposition)",
+  "moves": 1,
+  "solution": [
+   "e5d5"
+  ]
+ },
+ {
+  "fen": "8/4q1k1/8/8/3N4/8/1B6/K7 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 49 - Hard (double check and fork the queen)",
+  "moves": 3,
+  "solution": [
+   "d4f5",
+   "g7f8",
+   "f5e7"
+  ]
+ },
+ {
   "fen": "4r2B/8/2pP4/4p3/4k1K1/8/5R2/3Q4 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 36 - Hard (mate in 3)",
+  "title": "Puzzle 50 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "d1c2",
@@ -360,7 +500,7 @@ export const PUZZLES = [
  {
   "fen": "8/6p1/4R3/1K3B2/B2QpN2/pP4p1/8/3r1k2 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 37 - Hard (mate in 3)",
+  "title": "Puzzle 51 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "d4d1",
@@ -373,7 +513,7 @@ export const PUZZLES = [
  {
   "fen": "8/3QP3/3R3p/B6K/8/8/p5B1/k7 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 38 - Hard (mate in 3)",
+  "title": "Puzzle 52 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "a5c3",
@@ -386,7 +526,7 @@ export const PUZZLES = [
  {
   "fen": "8/2k5/6p1/p3RQ2/7B/5B1p/1K5P/8 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 39 - Hard (mate in 3)",
+  "title": "Puzzle 53 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "f5f7",
@@ -399,7 +539,7 @@ export const PUZZLES = [
  {
   "fen": "4Q3/1k1p4/1P1K2p1/6R1/8/5pBp/8/2B5 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 40 - Hard (mate in 3)",
+  "title": "Puzzle 54 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "e8d7",
@@ -412,7 +552,7 @@ export const PUZZLES = [
  {
   "fen": "2B5/r1R2P2/3B2K1/8/8/3Q3p/3p4/6k1 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 41 - Hard (mate in 3)",
+  "title": "Puzzle 55 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "d3g3",
@@ -425,7 +565,7 @@ export const PUZZLES = [
  {
   "fen": "6k1/3B4/4p2P/1R6/2p2p2/4Q3/2N5/5K2 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 42 - Hard (mate in 3)",
+  "title": "Puzzle 56 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "e3e6",
@@ -438,7 +578,7 @@ export const PUZZLES = [
  {
   "fen": "5k2/8/3Kp1pR/4N3/2Q4B/5pP1/B2p4/7r w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 43 - Hard (mate in 3)",
+  "title": "Puzzle 57 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "c4c8",
@@ -451,7 +591,7 @@ export const PUZZLES = [
  {
   "fen": "8/3k4/2Rp4/5p2/8/2K1BPQ1/7p/3B4 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 44 - Hard (mate in 3)",
+  "title": "Puzzle 58 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "g3d6",
@@ -464,7 +604,7 @@ export const PUZZLES = [
  {
   "fen": "8/3k2r1/1P4p1/8/1NR5/2pK4/7Q/5B2 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 45 - Hard (mate in 3)",
+  "title": "Puzzle 59 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "c4c7",
@@ -477,7 +617,7 @@ export const PUZZLES = [
  {
   "fen": "7R/5Bk1/4Q1p1/1N2P3/B1p5/3p4/8/2K5 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 46 - Hard (mate in 3)",
+  "title": "Puzzle 60 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "h8h7",
@@ -490,7 +630,7 @@ export const PUZZLES = [
  {
   "fen": "6k1/2KQ3p/1R2pB2/8/3P4/6p1/6r1/8 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 47 - Hard (mate in 3)",
+  "title": "Puzzle 61 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "d7e6",
@@ -503,7 +643,7 @@ export const PUZZLES = [
  {
   "fen": "6kr/1R6/8/p2pP3/8/1Q1K4/p7/5B2 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 48 - Hard (mate in 3)",
+  "title": "Puzzle 62 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "b3d5",
@@ -516,7 +656,7 @@ export const PUZZLES = [
  {
   "fen": "k7/5p1K/p1P5/2BR4/2Q5/1p6/3p4/8 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 49 - Hard (mate in 3)",
+  "title": "Puzzle 63 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "c4a6",
@@ -529,7 +669,7 @@ export const PUZZLES = [
  {
   "fen": "3r4/1p1p4/6K1/N7/4Pk2/5B2/5R2/3Q4 w - - 0 1",
   "tier": "Hard",
-  "title": "Puzzle 50 - Hard (mate in 3)",
+  "title": "Puzzle 64 - Hard (mate in 3)",
   "moves": 5,
   "solution": [
    "f3g4",
@@ -540,6 +680,7 @@ export const PUZZLES = [
   ]
  }
 ];
+
 export const BOTS = [
  {
   "name": "Fib",

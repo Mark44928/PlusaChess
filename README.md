@@ -17,7 +17,7 @@ opponent — Stockfish.
 
 A full browser version lives at the repo root ([`index.html`](index.html)) and
 is live at https://mark44928.github.io/PlusaChess/ — Pass & Play, all 21 bots
-with their chat and gambit books, Blindfold, Battle mode, 50 puzzles, hints,
+with their chat and gambit books, Blindfold, Battle mode, 64 puzzles, hints,
 Stockfish analysis, PGN/FEN import/export, themes and the restored **Kilo AI**
 mode (keyless free models from `ai-gateway.kilo.ai`, pick a free model and play
 against an LLM). Stockfish runs locally as a Web Worker (vendored
@@ -67,8 +67,9 @@ python3 -m http.server 8080 --bind 127.0.0.1
   move list stays visible — the training-wheels level of blindfold chess.
 - **Battle** — mode `[4]` picks two opponents (bot / Stockfish) and
   watches them play themselves; the same opponent on both sides is allowed.
-- **Puzzles** — mode `[5]` offers 50 checkmate puzzles: 1-20 Easy (mate in
-  1), 21-35 Medium (mate in 2), 36-50 Hard (mate in 3). Find the forcing
+- **Puzzles** — mode `[5]` offers 64 puzzles: 1-50 checkmates/mates in 1-3,
+  plus 51-64 tactics and endgames (forks, pins, skewers, discovered/double
+  check, hanging pieces, promotion and pawn endgames). Find the winning
   moves; wrong moves are rejected, forced replies play automatically, solved
   puzzles are ticked and saved. `n` next, `p` picker, `r` retry, `m` menu.
 - **Game analysis** (`A`) — a Chess.com-style review computed by the bundled
@@ -139,7 +140,7 @@ On launch, pick a mode:
 - `[2]` Play a Bot (you play White by default — change side in Settings)
 - `[3]` Blindfold (board hidden — type your moves; same bots)
 - `[4]` Battle — pick two opponents (bot / Stockfish) and watch them play; the same opponent on both sides is allowed
-- `[5]` Puzzles — 50 mates: Easy 1-20 (mate in 1), Medium 21-35 (mate in 2), Hard 36-50 (mate in 3); progress saved
+- `[5]` Puzzles — 64 puzzles: mates plus tactics/endgames (forks, pins, skewers, promotion); progress saved
 - `[d]` Bots — pick the opponent: Fib 0 Elo .. Nox max
 - `[s]` Settings (board theme with color previews, flip, side)
 - `[q]` Quit
