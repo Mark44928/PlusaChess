@@ -1,104 +1,368 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="green">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PlusaChess — terminal chess in C++17</title>
-<meta name="description" content="Terminal chess in C++17 + FTXUI for Termux and Linux: pass-and-play and vs-AI with full FIDE draw rules.">
-<meta name="author" content="Mark44928">
-<meta name="theme-color" content="#b45309">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PlusaChess — Web</title>
+<meta name="description" content="PlusaChess in the browser: pass & play, bots, blindfold, battle mode, puzzles, Stockfish analysis and Kilo AI.">
 <link rel="canonical" href="https://mark44928.github.io/PlusaChess/">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Mark44928">
-<meta property="og:title" content="PlusaChess — terminal chess in C++17">
-<meta property="og:description" content="Terminal chess in C++17 + FTXUI for Termux and Linux: pass-and-play and vs-AI with full FIDE draw rules.">
-<meta property="og:url" content="https://mark44928.github.io/PlusaChess/">
-<meta property="og:image" content="https://mark44928.github.io/PlusaChess/">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="300">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="PlusaChess — terminal chess in C++17">
-<meta name="twitter:description" content="Terminal chess in C++17 + FTXUI for Termux and Linux: pass-and-play and vs-AI with full FIDE draw rules.">
-<meta name="twitter:image" content="https://mark44928.github.io/PlusaChess/">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "PlusaChess", "url": "https://mark44928.github.io/PlusaChess/", "description": "Terminal chess in C++17 + FTXUI for Termux and Linux: pass-and-play and vs-AI with full FIDE draw rules.", "author": {"@type": "Person", "name": "Mark44928", "url": "https://github.com/Mark44928"}, "license": "https://github.com/Mark44928/PlusaChess/blob/main/LICENSE", "programmingLanguage": "C++", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Android, Linux"}</script>
 <style>
-  :root{--bg:#f4f1ea;--card:#fffdf9;--fg:#1d1b16;--muted:#6b6558;--accent:#b45309;--line:#e7e1d5}
-  *{box-sizing:border-box}
-  html{background:var(--bg)}
-  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;max-width:780px;margin:2rem auto;background:var(--card);color:var(--fg);line-height:1.7;padding:2.5rem 2.75rem;border-radius:10px;box-shadow:0 1px 3px rgba(29,27,22,.08);border-top:3px solid var(--accent);-webkit-font-smoothing:antialiased}
-  h1{font-family:Georgia,"Iowan Old Style","Times New Roman",serif;font-size:2.1rem;font-weight:700;margin:0 0 .4rem;letter-spacing:-.01em}
-  h2{font-family:Georgia,"Iowan Old Style","Times New Roman",serif;font-size:1.2rem;font-weight:600;margin:2rem 0 .8rem;padding-bottom:.3rem;border-bottom:1px solid var(--line)}
-  p,li{color:var(--muted)}
-  a{color:var(--accent);text-decoration:none}
-  a:hover{text-decoration:underline}
-  pre{background:#1d1b16;color:#e7e1d5;border-radius:8px;padding:1.1rem 1.25rem;overflow-x:auto;font-size:.85rem;line-height:1.5}
-  code{background:#f0ece2;padding:.1em .35em;border-radius:4px;font-size:.9em;color:#1d1b16}
-  hr{border:0;border-top:1px solid var(--line);margin:2rem 0}
-  ul{padding-left:1.25rem}
-  li{margin:.3rem 0}
-  footer{color:var(--muted);font-size:.85rem;margin-top:3rem}
-  img{max-width:100%}
-  .badges{margin:.5rem 0 1rem}
-  .badges img{vertical-align:middle}
-  .board{background:#1d1b16;color:#e7e1d5;border-radius:8px;padding:.9rem;font-size:.8rem;line-height:1.3;overflow-x:auto}
-  @media(max-width:600px){body{margin:0;border-radius:0;padding:1.5rem}}
+:root{
+  --bg:#0c1118;--bg2:#111925;--panel:#151e2b;--panel2:#1c2838;--panel3:#243246;
+  --line:#2b3a50;--line2:#3b4f6b;--fg:#eef4fc;--muted:#93a4bb;--dim:#687a93;
+  --accent:#e08a1e;--accent2:#fbbf24;--accent-ink:#2b1a02;
+  --ok:#4ade80;--err:#f87171;--info:#60a5fa;
+  --sq-light:#ebecd0;--sq-dark:#739552;
+  --sq-light-hi:#f7f8e8;--sq-dark-hi:#86a668;
+  --hl:#f6f669;--hl2:#38bdf8;--check:#ef4444;
+  --shadow:0 18px 50px rgba(0,0,0,.38);
+}
+[data-theme="blue"]{--sq-light:#e7edf5;--sq-dark:#6f93bd;--sq-light-hi:#f5f9ff;--sq-dark-hi:#84a8d2;--accent:#3b82f6;--accent2:#60a5fa;--accent-ink:#04122b}
+[data-theme="green"]{--sq-light:#ebecd0;--sq-dark:#739552;--sq-light-hi:#f7f8e8;--sq-dark-hi:#86a668;--accent:#739552;--accent2:#a3c96b;--accent-ink:#152208}
+[data-theme="purple"]{--sq-light:#efe8f8;--sq-dark:#8163b0;--sq-light-hi:#faf6ff;--sq-dark-hi:#9375c4;--accent:#8b5cf6;--accent2:#c084fc;--accent-ink:#1d0b3d}
+[data-theme="wood"]{--sq-light:#f0d9b5;--sq-dark:#b58863;--sq-light-hi:#fbeacb;--sq-dark-hi:#c79872;--accent:#a16207;--accent2:#facc15;--accent-ink:#2b1a02}
+[data-theme="ocean"]{--sq-light:#dee7f3;--sq-dark:#5c8ac7;--sq-light-hi:#eef4fb;--sq-dark-hi:#6d9cd9;--accent:#2563eb;--accent2:#38bdf8;--accent-ink:#ffffff}
+[data-theme="slate"]{--sq-light:#e3e8ef;--sq-dark:#77869b;--sq-light-hi:#f2f5f9;--sq-dark-hi:#8998ac;--accent:#64748b;--accent2:#cbd5e1;--accent-ink:#0b1220}
+[data-theme="night"]{--sq-light:#9aa8bd;--sq-dark:#2b3547;--sq-light-hi:#b0bdd1;--sq-dark-hi:#3a465c;--accent:#6366f1;--accent2:#818cf8;--accent-ink:#fff;--bg:#070a10;--bg2:#0b1018;--panel:#101827;--panel2:#162234;--line:#25324a}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;min-height:100vh;background:
+  radial-gradient(1100px 600px at 85% -10%, rgba(251,191,36,.10), transparent 60%),
+  radial-gradient(900px 600px at -10% 20%, rgba(56,189,248,.08), transparent 55%),
+  var(--bg);
+  color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent2)}
+button,select,input,textarea{font:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:linear-gradient(180deg,var(--panel3),var(--panel2));color:var(--fg);
+  border-radius:9px;padding:.45rem .7rem;font-weight:600;transition:border-color .15s,transform .05s,filter .15s}
+button:hover{border-color:var(--accent2)}
+button:active{transform:translateY(1px)}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,.sq:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+button.primary{background:linear-gradient(180deg,var(--accent2),var(--accent));border-color:var(--accent);color:var(--accent-ink)}
+button.primary:hover{filter:brightness(1.06)}
+button.ghost{background:transparent}
+button:disabled{opacity:.42;cursor:default;transform:none}
+select,input[type=text],input[type=number],textarea{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:9px;padding:.4rem .55rem}
+select{max-width:100%}
+.topbar{position:sticky;top:0;z-index:15;backdrop-filter:blur(14px);background:rgba(12,17,24,.82);border-bottom:1px solid var(--line)}
+.topbar-inner{max-width:1240px;margin:0 auto;display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;padding:.65rem 1rem}
+.brand{display:flex;align-items:center;gap:.55rem;text-decoration:none;color:var(--fg)}
+.brand .logo{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;font-size:1.45rem;
+  background:linear-gradient(145deg,var(--accent2),var(--accent));color:var(--accent-ink);box-shadow:0 6px 18px rgba(224,138,30,.25)}
+.brand h1{margin:0;font-size:1.08rem;letter-spacing:.03em;line-height:1.15}
+.brand small{display:block;color:var(--muted);font-size:.7rem;font-weight:500;letter-spacing:.04em}
+.modes{display:flex;gap:.35rem;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);padding:.25rem;border-radius:12px}
+.modes button{border:1px solid transparent;background:transparent;color:var(--muted);padding:.35rem .62rem;font-size:.86rem;border-radius:8px}
+.modes button:hover{color:var(--fg);border-color:var(--line)}
+.modes button.active{background:linear-gradient(180deg,var(--accent2),var(--accent));border-color:transparent;color:var(--accent-ink)}
+.top-actions{display:flex;align-items:center;gap:.5rem;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+.badge{display:inline-flex;align-items:center;gap:.35rem;padding:.28rem .6rem;border:1px solid var(--line);border-radius:999px;
+  font-size:.75rem;color:var(--muted);background:var(--panel);white-space:nowrap}
+.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent2);box-shadow:0 0 8px var(--accent2)}
+.layout{display:grid;grid-template-columns:minmax(300px,var(--board-max,560px)) minmax(300px,1fr);gap:1.1rem;padding:1.1rem;align-items:start;max-width:1240px;margin:0 auto}
+body.focus-mode .side{display:none}
+body.focus-mode .layout{grid-template-columns:minmax(300px,var(--board-max,560px));justify-content:center;max-width:900px}
+body.focus-mode .board-card{padding:.9rem}
+body.no-anim .sq,body.no-anim .sq .piece,body.no-anim .evalbar>i{transition:none!important}
+@media(max-width:880px){.layout{grid-template-columns:1fr;padding:.7rem}.topbar-inner{padding:.55rem .7rem}.top-actions{margin-left:0}}
+.card{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+.board-card{padding:.75rem;border-radius:18px}
+.player-bar{display:flex;align-items:center;gap:.55rem;padding:.35rem .45rem;border-radius:10px;font-size:.86rem}
+.player-bar.active{background:rgba(251,191,36,.10);box-shadow:inset 0 0 0 1px rgba(251,191,36,.25)}
+.player-bar .avatar{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;font-size:1.1rem;
+  background:var(--panel2);border:1px solid var(--line);flex:none}
+.player-bar .who{font-weight:700}
+.player-bar .meta{color:var(--muted);font-size:.76rem;font-weight:500}
+.player-bar .captured{margin-left:auto;font-size:1.05rem;letter-spacing:-.08em;color:var(--muted);white-space:nowrap;overflow:hidden;max-width:46%;text-overflow:ellipsis}
+.player-bar .adv{color:var(--ok);font-size:.76rem;font-weight:700;margin-left:.25rem}
+.board-shell{position:relative;border-radius:14px;overflow:hidden;border:0;margin:.35rem 0;background:#0b111a;
+  box-shadow:0 0 0 1px rgba(255,255,255,.08), 0 14px 34px rgba(0,0,0,.5), inset 0 0 0 2px rgba(255,255,255,.04)}
+.board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));aspect-ratio:1;width:100%;user-select:none;overflow:hidden;touch-action:none;box-shadow:inset 0 0 80px rgba(0,0,0,.25)}
+.arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:6;overflow:visible}
+.drag-ghost{position:fixed;pointer-events:none;z-index:60;width:64px;height:64px;transform:translate(-50%,-50%);filter:drop-shadow(0 8px 10px rgba(0,0,0,.45));will-change:transform}
+.drag-ghost img{width:100%;height:100%;object-fit:contain}
+.sq{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;line-height:1;cursor:pointer;transition:filter .12s ease,background-color .12s ease}
+.sq.annot{box-shadow:inset 0 0 0 4px rgba(246,246,80,.85),inset 0 0 0 100px rgba(246,246,80,.22)}
+.sq.dragging .piece{opacity:.25}
+.sq:hover{filter:brightness(1.045)}
+.sq.light{background:var(--sq-light)}
+.sq.dark{background:var(--sq-dark)}
+.sq .piece{position:relative;z-index:3;width:88%;height:88%;object-fit:contain;pointer-events:none;cursor:grab;
+  filter:drop-shadow(0 2px 2px rgba(0,0,0,.28));transition:transform .1s ease}
+.sq:hover .piece{transform:scale(1.035)}
+.sq.sel{background-color:var(--sq-light-hi);box-shadow:inset 0 0 0 4px rgba(251,191,36,.95)}
+.sq.dark.sel{background-color:var(--sq-dark-hi)}
+.sq.last.light{background-color:var(--sq-light-hi)}
+.sq.last.dark{background-color:var(--sq-dark-hi)}
+.sq.last::after{content:"";position:absolute;inset:0;background:rgba(246,246,80,.42);pointer-events:none}
+.sq.legal::before{content:"";position:absolute;width:28%;height:28%;border-radius:50%;background:rgba(16,22,30,.28);z-index:1}
+.sq.legal:hover::before{width:34%;height:34%}
+.sq.legal.capture::before{width:86%;height:86%;border-radius:50%;background:transparent;border:5px solid rgba(225,45,45,.62)}
+.sq.check{background:radial-gradient(circle, rgba(239,68,68,.82) 0%, rgba(239,68,68,.55) 45%, transparent 72%);animation:checkPulse 1.4s ease-in-out infinite}
+@keyframes checkPulse{0%,100%{box-shadow:inset 0 0 0 0 rgba(239,68,68,0)}50%{box-shadow:inset 0 0 22px 4px rgba(239,68,68,.55)}}
+.sq.hint::after{content:"";position:absolute;inset:0;background:radial-gradient(circle, rgba(56,189,248,.45), transparent 72%);box-shadow:inset 0 0 0 3px rgba(56,189,248,.75)}
+.sq .coord{position:absolute;left:5px;top:3px;font-size:10px;font-weight:800;letter-spacing:.02em;pointer-events:none;z-index:4}
+.sq.light .coord{color:rgba(115,149,82,.85)}
+.sq.dark .coord{color:rgba(235,236,208,.82)}
+.sq .coord.file{left:auto;right:5px;top:auto;bottom:2px}
+.blind-note{display:none;text-align:center;font-weight:800;color:var(--accent2);letter-spacing:.14em;padding:.45rem;background:rgba(251,191,36,.08);border-radius:8px;margin-bottom:.4rem}
+.board-wrap.hidden-mode .blind-note{display:block}
+.board-wrap.hidden-mode .board .piece{opacity:0}
+.controls{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.55rem}
+.controls button{font-size:.82rem}
+.input-row{display:flex;gap:.4rem;margin-top:.55rem}
+.input-row input{flex:1;min-width:0}
+.hint-line{color:var(--dim);font-size:.75rem;margin-top:.4rem}
+.side{display:flex;flex-direction:column;gap:.85rem;min-width:0}
+.card-inner{padding:.85rem .95rem}
+.card h3{margin:0 0 .55rem;font-size:.72rem;letter-spacing:.12em;color:var(--muted);text-transform:uppercase;display:flex;align-items:center;gap:.4rem}
+.card h3::before{content:"";width:4px;height:14px;border-radius:2px;background:linear-gradient(180deg,var(--accent2),var(--accent))}
+.status{font-weight:700;font-size:1.02rem;min-height:1.4em}
+.status.warn{color:var(--accent2)}
+.status.err{color:var(--err)}
+.status.ok{color:var(--ok)}
+.chat{min-height:1.35em;color:var(--accent2);font-style:italic;margin-top:.15rem;font-size:.9rem}
+.pills{display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.5rem}
+.pill{display:inline-flex;align-items:center;gap:.25rem;padding:.16rem .55rem;border:1px solid var(--line);border-radius:999px;font-size:.73rem;color:var(--muted);background:var(--panel2)}
+.row{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap}
+.row label{color:var(--muted);font-size:.8rem}
+#bot-row,#battle-row,#puzzle-row,#kilo-row{padding-top:.55rem;margin-top:.55rem;border-top:1px dashed var(--line)}
+.move-list{max-height:230px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;display:grid;grid-template-columns:2.6em 1fr 1fr;gap:1px 6px;padding-right:.2rem}
+.move-list .num{color:var(--dim);text-align:right}
+.move-list .ply{padding:.06rem .3rem;border-radius:5px}
+.move-list .ply:nth-child(4n+3),.move-list .ply:nth-child(4n+2){background:rgba(255,255,255,.02)}
+.move-list .ply.cur{background:var(--accent);color:var(--accent-ink);font-weight:700}
+.engine-line{font-family:ui-monospace,monospace;font-size:12px;color:var(--muted);white-space:pre-wrap;margin-top:.5rem}
+.evalbar{height:11px;background:linear-gradient(90deg,#111827,#0b111b);border-radius:999px;overflow:hidden;border:1px solid var(--line)}
+.evalbar > i{display:block;height:100%;width:50%;background:linear-gradient(180deg,#ffffff,#d7dee8);transition:width .35s ease}
+.overlay{position:fixed;inset:0;background:rgba(3,7,12,.78);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:1rem;z-index:30}
+.overlay.show{display:flex}
+.modal{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid var(--line2);border-radius:18px;padding:1.1rem;max-width:620px;width:100%;max-height:86vh;overflow:auto;box-shadow:var(--shadow)}
+.modal h2{margin:0 0 .65rem;font-size:1.12rem}
+.promo{display:flex;gap:.5rem;justify-content:center}
+.promo button{font-size:30px;padding:.25rem .75rem;display:grid;place-items:center}.promo img{display:block;width:42px;height:42px}
+.settings-grid{display:grid;gap:.55rem;margin:.7rem 0}
+.settings-row{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.4rem .1rem;border-bottom:1px dashed var(--line);font-size:.9rem}
+.settings-row:last-child{border-bottom:0}
+.settings-row label{color:var(--muted);font-size:.84rem}
+.settings-row input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent2)}
+.settings-row input[type=range]{width:140px;accent-color:var(--accent2)}
+.shortcut-grid{display:grid;grid-template-columns:auto 1fr;gap:.38rem .9rem;font-size:.86rem;margin:.6rem 0}
+.shortcut-grid kbd{font-family:ui-monospace,monospace;background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:.08rem .4rem;justify-self:start}
+.shortcut-grid span:nth-child(even){color:var(--muted)}
+.move-list .empty{grid-column:1/-1;color:var(--dim);font-family:inherit;padding:.25rem 0}
+textarea.export{width:100%;min-height:190px;font-family:ui-monospace,monospace;font-size:12px;line-height:1.5}
+footer{padding:1rem;color:var(--dim);font-size:.78rem;text-align:center}
+footer a{color:var(--muted)}
+@media(max-width:520px){
+  .brand small{display:none}
+  .top-actions{width:100%;justify-content:space-between}
+  .player-bar{font-size:.78rem}
+  .card-inner{padding:.7rem}
+}
+/* ── responsive layout ─────────────────────────────────────────────── */
+body{-webkit-tap-highlight-color:transparent;overscroll-behavior-y:contain}
+.mobile-bar{display:none}
+.topbar-inner{padding-left:max(1rem,env(safe-area-inset-left));padding-right:max(1rem,env(safe-area-inset-right))}
+
+@media(min-width:900px){
+  .layout{max-width:1320px;grid-template-columns:clamp(300px,calc(100dvh - 225px),var(--board-max,560px)) minmax(320px,1fr)}
+}
+
+@media(max-width:899px){
+  .layout{grid-template-columns:1fr;padding:.6rem;gap:.8rem;padding-left:max(.6rem,env(safe-area-inset-left));padding-right:max(.6rem,env(safe-area-inset-right))}
+  .layout>div:first-child{width:100%;max-width:min(100%,var(--board-max,560px));margin:0 auto}
+  .side{width:100%;max-width:700px;margin:0 auto}
+  .topbar{padding-top:calc(.5rem + env(safe-area-inset-top));padding-left:calc(.7rem + env(safe-area-inset-left));padding-right:calc(.7rem + env(safe-area-inset-right));gap:.45rem}
+  .brand{flex:1 1 auto;min-width:0}
+  .brand .logo{width:34px;height:34px;font-size:1.2rem}
+  .top-actions{order:2;margin-left:auto;gap:.3rem}
+  .top-actions button,.top-actions select{min-height:38px}
+  .modes{order:3;flex:0 0 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding:.2rem}
+  .modes::-webkit-scrollbar{display:none}
+  .modes button{flex:0 0 auto;padding:.48rem .7rem;font-size:.82rem;min-height:38px}
+  .player-bar{padding:.3rem .35rem;font-size:.8rem}
+  .player-bar .avatar{width:26px;height:26px;font-size:.95rem}
+  .board-card{padding:.55rem;border-radius:14px}
+  .card-inner{padding:.75rem .8rem}
+  .status{font-size:.96rem}
+  .move-list{max-height:170px}
+}
+
+@media(max-width:720px){
+  body{padding-bottom:calc(74px + env(safe-area-inset-bottom))}
+  .controls{display:none}
+  .mobile-bar{display:flex}
+  .input-row{margin-top:.45rem}
+  .input-row input,.input-row button{min-height:42px}
+  footer{padding-bottom:1rem}
+}
+
+.mobile-bar{
+  position:fixed;left:0;right:0;bottom:0;z-index:20;
+  background:rgba(12,17,24,.94);backdrop-filter:blur(14px);border-top:1px solid var(--line);
+  padding:.35rem max(.25rem,env(safe-area-inset-right)) calc(.35rem + env(safe-area-inset-bottom)) max(.25rem,env(safe-area-inset-left));
+  gap:.1rem;justify-content:space-around;align-items:stretch;
+}
+.mobile-bar button{background:transparent;border:0;border-radius:9px;padding:.25rem .1rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.05rem;min-height:50px;min-width:44px;font-size:1.05rem;flex:1;font-weight:600}
+.mobile-bar button span{font-size:.58rem;color:var(--muted);font-weight:600;letter-spacing:.02em}
+.mobile-bar button:active{background:var(--panel2)}
+.mobile-bar button:disabled{opacity:.35}
+
+@media(max-width:899px) and (orientation:landscape) and (max-height:560px){
+  .layout{grid-template-columns:minmax(220px,calc(100dvh - 155px)) minmax(0,1fr);align-items:start}
+  .layout>div:first-child,.side{max-width:none;margin:0}
+  .topbar{flex-wrap:nowrap;overflow-x:auto;padding-top:.35rem;padding-bottom:.35rem}
+  .brand small{display:none}
+  .brand{flex:0 0 auto}
+  .modes{flex:0 1 auto;order:2;width:auto}
+  .top-actions{flex:0 0 auto;order:3}
+  .mobile-bar button{min-height:44px}
+}
+
+@media(max-width:600px){
+  .overlay{align-items:flex-end;padding:0}
+  .modal{max-width:100%;border-radius:16px 16px 0 0;max-height:88dvh;padding:1rem 1rem calc(1rem + env(safe-area-inset-bottom))}
+  .promo button{padding:.45rem .9rem}
+  .row button{min-height:40px}
+}
 </style>
 </head>
 <body>
-
-<h1>♞ PlusaChess ♞</h1>
-<p>Cool-looking terminal chess in C++17 + FTXUI — pass-and-play and vs-AI, full FIDE draw rules. Zero dependencies.</p>
-
-<div class="badges">
-  <a href="https://github.com/Mark44928/PlusaChess/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Mark44928/PlusaChess/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/Mark44928/PlusaChess/actions/workflows/pages.yml"><img alt="Pages" src="https://github.com/Mark44928/PlusaChess/actions/workflows/pages.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
+<div class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="./" title="PlusaChess Web">
+      <span class="logo">♞</span>
+      <span><h1>PlusaChess</h1><small>play · train · analyse</small></span>
+    </a>
+    <div class="modes" id="modes" role="tablist" aria-label="Game mode">
+      <button data-mode="pvp" class="active" role="tab" aria-selected="true">🎮 Pass &amp; Play</button>
+      <button data-mode="bot" role="tab" aria-selected="false">🤖 VS Bot</button>
+      <button data-mode="blind" role="tab" aria-selected="false">🕶 Blindfold</button>
+      <button data-mode="battle" role="tab" aria-selected="false">⚔ Battle</button>
+      <button data-mode="puzzle" role="tab" aria-selected="false">🧩 Puzzles</button>
+      <button data-mode="kilo" role="tab" aria-selected="false">✨ Kilo AI</button>
+    </div>
+    <div class="top-actions">
+      <button id="btn-focus" class="ghost" title="Focus mode (hide side panel)" aria-label="Toggle focus mode">⛶</button>
+      <button id="btn-settings" class="ghost" title="Board settings" aria-label="Open settings">⚙</button>
+      <button id="btn-help" class="ghost" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+      <button id="btn-sound" class="ghost" title="Toggle move sounds" aria-label="Toggle move sounds">🔊</button>
+      <span class="badge" id="engine-badge">Stockfish loading…</span>
+      <select id="theme" title="Board theme" aria-label="Board theme">
+        <option value="green">🟢 Green</option><option value="blue">🔵 Blue</option>
+        <option value="purple">🟣 Purple</option><option value="wood">🪵 Wood</option>
+        <option value="ocean">🌊 Ocean</option><option value="slate">🪨 Slate</option>
+        <option value="night">🌙 Night</option>
+      </select>
+    </div>
+  </div>
 </div>
 
-<p><a href="https://github.com/Mark44928/PlusaChess">Source</a> · <a href="https://mark44928.github.io/Mark44928/">Project hub</a></p>
+<div class="layout">
+  <div>
+    <div class="board-card card board-wrap" id="board-wrap">
+      <div class="player-bar" id="player-top">
+        <span class="avatar">♟</span>
+        <span><span class="who">Opponent</span> <span class="meta" id="player-top-meta"></span></span>
+        <span class="captured" id="captured-top"></span>
+      </div>
+      <div class="board-shell"><div class="board" id="board" role="grid" aria-label="Chess board"></div><svg class="arrows" id="board-arrows" viewBox="0 0 8 8" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      <div class="player-bar" id="player-bottom">
+        <span class="avatar">♙</span>
+        <span><span class="who">You</span> <span class="meta" id="player-bottom-meta"></span></span>
+        <span class="captured" id="captured-bottom"></span>
+      </div>
+      <div class="blind-note" id="blind-note">BLINDFOLD — type a move like e2e4</div>
+      <div class="controls">
+        <button id="btn-new" title="Start a new game">↺ New</button>
+        <button id="btn-flip" title="Flip board">⇅ Flip</button>
+        <button id="btn-undo" title="Undo move">↶ Undo</button>
+        <button id="btn-redo" title="Redo move">↷ Redo</button>
+        <button id="btn-hint" title="Ask Stockfish for a hint">💡 Hint</button>
+        <button id="btn-analyse" title="Analyse with Stockfish">📊 Analyse</button>
+        <button id="btn-resign" title="Resign the game">🏳 Resign</button>
+      </div>
+      <div class="input-row">
+        <input type="text" id="move-input" placeholder="Type a move: e2e4 or Nf3" autocomplete="off" aria-label="Move input">
+        <button id="btn-move" class="primary">▶ Play</button>
+      </div>
+      <div class="hint-line">Click or drag pieces · right-click drag draws arrows · right-click square highlights</div>
+    </div>
+  </div>
 
-<hr>
+  <div class="side">
+    <div class="card card-inner">
+      <h3>Game</h3>
+      <div class="status" id="status" role="status" aria-live="polite">Ready</div>
+      <div class="chat" id="chat"></div>
+      <div class="pills">
+        <span class="pill" id="mode-pill">Pass &amp; Play</span>
+        <span class="pill" id="turn-pill">White to move</span>
+        <span class="pill" id="bot-pill"></span>
+      </div>
+      <div class="row" id="bot-row" style="display:none">
+        <label for="bot-select">Bot</label>
+        <select id="bot-select"></select>
+        <label for="side-select">You play</label>
+        <select id="side-select"><option value="w">White</option><option value="b">Black</option></select>
+      </div>
+      <div class="row" id="battle-row" style="display:none">
+        <label>White</label><select id="battle-white"></select>
+        <label>Black</label><select id="battle-black"></select>
+        <button id="btn-battle" class="primary" disabled>⚔ Start battle</button>
+      </div>
+      <div class="row" id="kilo-row" style="display:none">
+        <label for="kilo-model">Kilo model</label>
+        <select id="kilo-model"></select>
+        <button id="btn-kilo-refresh" title="Reload free models from ai-gateway.kilo.ai">↻</button>
+        <label for="kilo-side">You play</label>
+        <select id="kilo-side"><option value="w">White</option><option value="b">Black</option></select>
+        <span class="pill" id="kilo-status"></span>
+      </div>
+      <div class="row" id="puzzle-row" style="display:none">
+        <label for="puzzle-select">Puzzle</label>
+        <select id="puzzle-select"></select>
+        <span class="pill" id="puzzle-info"></span>
+      </div>
+    </div>
 
-<h2>Play</h2>
-<pre>git clone https://github.com/Mark44928/PlusaChess.git
-cd PlusaChess
-make &amp;&amp; ./plusachess</pre>
+    <div class="card card-inner">
+      <h3>Moves</h3>
+      <div class="move-list" id="moves"></div>
+    </div>
 
-<div class="board">
-♞ PlusaChess ♞<br>
-────────────────────────────<br>
-&nbsp;&nbsp;a&nbsp; b&nbsp; c&nbsp; d&nbsp; e&nbsp; f&nbsp; g&nbsp; h<br>
-8 ♜ ♞ ♝ ♛ ♚ ♝ ♞ ♜<br>
-7 ♟ ♟ ♟ ♟ ♟ ♟ ♟ ♟<br>
-6 &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp;<br>
-5 &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; ♟ &nbsp; &nbsp;<br>
-4 &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; ♟ &nbsp; &nbsp;<br>
-3 &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; &nbsp; ♞ &nbsp;<br>
-2 ♟ ♟ ♟ ♟ &nbsp; &nbsp; ♟ ♟ ♟<br>
-1 ♜ ♞ ♝ ♛ ♚ ♝ &nbsp; &nbsp; ♜<br>
-&nbsp;&nbsp;a&nbsp; b&nbsp; c&nbsp; d&nbsp; e&nbsp; f&nbsp; g&nbsp; h
+    <div class="card card-inner">
+      <h3>Stockfish analysis</h3>
+      <div class="evalbar"><i id="eval-fill"></i></div>
+      <div class="engine-line" id="engine-line">Press Analyse or Hint to call Stockfish.</div>
+    </div>
+
+    <div class="card card-inner">
+      <h3>Position</h3>
+      <div class="row">
+        <button id="btn-pgn">📄 PGN</button>
+        <button id="btn-fen">🔧 FEN</button>
+        <button id="btn-import">📥 Import</button>
+        <button id="btn-copy">📋 Copy PGN</button>
+      </div>
+    </div>
+  </div>
 </div>
+<footer>PlusaChess Web · Stockfish GPLv3 (vendored) · MIT game code · <a href="about.html">terminal version</a></footer>
 
-<h2>Features</h2>
-<ul>
-  <li>Pass &amp; Play and vs-AI (minimax + alpha-beta)</li>
-  <li>Cursor-driven moves (arrows + <code>Enter</code>) with legal-move highlighting, or typed algebraic moves</li>
-  <li>Live move list in SAN, undo / redo</li>
-  <li>FEN import/export, PGN export, in-app help overlay</li>
-  <li>Castling, en passant, promotion with piece choice (underpromotion)</li>
-  <li>Check, checkmate, stalemate — game-over screen with rematch</li>
-  <li>FIDE draws: insufficient material, threefold repetition, fifty-move rule</li>
-  <li>Unicode pieces on a solid colored board, last-move and check highlighting</li>
-</ul>
+<div class="overlay" id="overlay"><div class="modal" id="modal"></div></div>
 
-<h2>Controls</h2>
-<ul>
-  <li><code>Arrows</code> move the cursor · <code>Enter</code> select/move · or type <code>e2e4</code> + <code>Enter</code></li>
-  <li><code>u</code>/<code>U</code> undo/redo · <code>l</code> load FEN · <code>p</code>/<code>F</code> show PGN/FEN · <code>?</code> help</li>
-  <li><code>Backspace</code> edit · <code>Esc</code> clear · <code>s</code> resign · <code>r</code> restart · <code>q</code> quit</li>
-</ul>
+<nav class="mobile-bar" id="mobile-bar" aria-label="Game actions">
+  <button data-proxy="#btn-new" title="New game" aria-label="New game">↺<span>New</span></button>
+  <button data-proxy="#btn-undo" title="Undo" aria-label="Undo">↶<span>Undo</span></button>
+  <button data-proxy="#btn-redo" title="Redo" aria-label="Redo">↷<span>Redo</span></button>
+  <button data-proxy="#btn-flip" title="Flip board" aria-label="Flip board">⇅<span>Flip</span></button>
+  <button data-proxy="#btn-hint" title="Hint" aria-label="Hint">💡<span>Hint</span></button>
+  <button data-proxy="#btn-analyse" title="Analyse" aria-label="Analyse">📊<span>Eval</span></button>
+  <button data-proxy="#btn-resign" title="Resign" aria-label="Resign">🏳<span>Resign</span></button>
+</nav>
 
-<footer>MIT · Termux + Linux</footer>
-
+<script type="module" src="app.js"></script>
 </body>
 </html>

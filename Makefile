@@ -10,6 +10,7 @@ LDFLAGS := -lpthread
 # Respect $TMPDIR when set; fall back to /tmp (Linux) — Termux sets $TMPDIR.
 TMPDIR ?= /tmp
 export TMPDIR
+WEB_PORT ?= 8080
 
 # Respect $PREFIX when set; fall back to /usr/local (Linux install prefix).
 PREFIX ?= /usr/local
@@ -22,7 +23,7 @@ BIN := plusachess
 
 -include $(DEP)
 
-.PHONY: all run check clean install engine
+.PHONY: all run check clean install engine web
 
 all: $(BIN)
 
@@ -47,6 +48,10 @@ engine:
 check: all
 	TMPDIR="$(TMPDIR)" bash tests/smoke.sh
 	$(CXX) $(CXXFLAGS) -fsyntax-only src/main.cpp src/chess.cpp
+
+web:
+	@echo "Serving PlusaChess Web at http://localhost:$(WEB_PORT)/  (Ctrl-C stops)"
+	python3 -m http.server $(WEB_PORT) --bind 127.0.0.1
 
 clean:
 	rm -f $(OBJ) $(DEP) $(BIN)

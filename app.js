@@ -1,0 +1,2131 @@
+import { Chess } from "./vendor/chess.js";
+import { BOTS, PUZZLES } from "./data.js";
+import { Stockfish } from "./engine.js";
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => [...document.querySelectorAll(sel)];
+const FILES = "abcdefgh";
+const WIN_LINES = new Set();
+const STORE_PUZZLES = "plusachess_web_puzzles";
+const KILO_BASE = "https://ai-gateway.kilo.ai/api/v1";
+const KILO_CACHE = "plusachess_kilo_models";
+const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const THEMES = ["green", "blue", "purple", "wood", "ocean", "slate", "night"];
+
+const chess = new Chess();
+const engine = new Stockfish();
+let engineStatus = "loading";
+let engineFailedAt = 0;
+const state = {
+  mode: "pvp",
+  orientation: "w",
+  selected: null,
+  lastMove: null,
+  gameOver: false,
+  busy: false,
+  blind: false,
+  botIdx: 6,
+  humanSide: "w",
+  battleWhite: 6,
+  battleBlack: 0,
+  battleRunning: false,
+  puzzleIdx: 0,
+  puzzleStep: 0,
+  puzzleSolved: loadSolved(),
+  kiloModels: [],
+  kiloModel: "",
+  kiloSide: "w",
+  kiloLoadState: "idle",
+  redo: [],
+  hint: null,
+  evalScore: null,
+  chatTimer: 0,
+  gen: 0,
+  startFen: START_FEN,
+  games: {},
+  soundOn: true,
+  arrows: [],
+  highlights: new Set(),
+  hintBusy: false,
+  analyseBusy: false,
+  settings: loadSettings(),
+};
+
+function loadSettings() {
+  const defaults = {
+    showCoords: true,
+    showLegal: true,
+    showLast: true,
+    autoQueen: false,
+    animate: true,
+    boardSize: 560,
+    focusMode: false,
+  };
+  try {
+    const raw = JSON.parse(localStorage.getItem("plusachess_settings") || "null");
+    if (!raw || typeof raw !== "object") return defaults;
+    return {
+      showCoords: raw.showCoords !== false,
+      showLegal: raw.showLegal !== false,
+      showLast: raw.showLast !== false,
+      autoQueen: raw.autoQueen === true,
+      animate: raw.animate !== false,
+      boardSize: Math.max(360, Math.min(820, Number.isFinite(Number(raw.boardSize)) ? Number(raw.boardSize) : 560)),
+      focusMode: raw.focusMode === true,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem("plusachess_settings", JSON.stringify(state.settings));
+  } catch {
+    /* ignore */
+  }
+}
+
+function applySettings() {
+  const s = state.settings;
+  document.documentElement.style.setProperty("--board-max", `${s.boardSize}px`);
+  document.body.classList.toggle("no-anim", !s.animate);
+  document.body.classList.toggle("focus-mode", !!s.focusMode);
+  const focusBtn = $("#btn-focus");
+  if (focusBtn) {
+    focusBtn.textContent = s.focusMode ? "⤢" : "⛶";
+    focusBtn.title = s.focusMode ? "Exit focus mode" : "Focus mode (hide side panel)";
+    focusBtn.setAttribute("aria-pressed", s.focusMode ? "true" : "false");
+  }
+}
+
+engine.onError = () => {
+  engineStatus = "error";
+  engineFailedAt = Date.now();
+  updateEngineBadge();
+};
+
+let drag = null;
+let annotDraft = null;
+let suppressClick = false;
+let soundCtx = null;
+
+function playSound(kind) {
+  if (!state.soundOn) return;
+  try {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return;
+    soundCtx = soundCtx || new Ctor();
+    if (soundCtx.state === "suspended") soundCtx.resume();
+    const t = soundCtx.currentTime;
+    const osc = soundCtx.createOscillator();
+    const gain = soundCtx.createGain();
+    const freq = kind === "capture" ? 190 : kind === "check" ? 540 : kind === "end" ? 250 : 320;
+    osc.type = kind === "capture" ? "sawtooth" : "triangle";
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.78, t + 0.085);
+    gain.gain.setValueAtTime(0.05, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+    osc.connect(gain).connect(soundCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.14);
+  } catch {
+    /* audio unavailable */
+  }
+}
+
+function syncSoundButton() {
+  const b = $("#btn-sound");
+  if (b) {
+    b.textContent = state.soundOn ? "🔊" : "🔇";
+    b.title = state.soundOn ? "Mute move sounds" : "Enable move sounds";
+  }
+}
+
+function loadSolved() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORE_PUZZLES) || "[]");
+    if (!Array.isArray(raw)) return new Set();
+    return new Set(raw.filter((n) => Number.isInteger(n) && n >= 0 && n < PUZZLES.length));
+  } catch {
+    return new Set();
+  }
+}
+function saveSolved() {
+  try {
+    localStorage.setItem(STORE_PUZZLES, JSON.stringify([...state.puzzleSolved]));
+  } catch {
+    /* ignore */
+  }
+}
+
+function setStatus(text, kind = "") {
+  const el = $("#status");
+  el.textContent = text;
+  el.className = "status" + (kind ? " " + kind : "");
+}
+function setChat(text) {
+  $("#chat").textContent = text || "";
+}
+function botAt(i) {
+  return BOTS[((i % BOTS.length) + BOTS.length) % BOTS.length];
+}
+function humanColorFor(mode = state.mode) {
+  if (mode === "bot" || mode === "blind") return state.humanSide;
+  if (mode === "kilo") return state.kiloSide;
+  return null;
+}
+function botNameFor(mode) {
+  if (mode === "battle") {
+    return `${botAt(state.battleWhite).name} (White) vs ${botAt(state.battleBlack).name} (Black)`;
+  }
+  if (mode === "kilo") {
+    return `Kilo · ${state.kiloModel || "no model"} · you play ${state.kiloSide === "w" ? "White" : "Black"}`;
+  }
+  if (mode === "pvp" || mode === "puzzle") return "";
+  return `${botAt(state.botIdx).name} · you play ${state.humanSide === "w" ? "White" : "Black"}`;
+}
+
+function updateEngineBadge() {
+  const badge = $("#engine-badge");
+  if (engineStatus === "ready") {
+    badge.textContent = "Stockfish ready";
+    badge.style.color = "var(--ok)";
+  } else if (engineStatus === "error") {
+    badge.textContent = "Stockfish unavailable";
+    badge.style.color = "var(--err)";
+  } else {
+    badge.textContent = "Stockfish loading…";
+    badge.style.color = "var(--muted)";
+  }
+}
+
+let engineInitPromise = null;
+function ensureEngine() {
+  if (engineStatus === "ready") return Promise.resolve(true);
+  if (engineStatus === "error") {
+    if (Date.now() - engineFailedAt < 12000) return Promise.resolve(false);
+    engineStatus = "loading";
+  }
+  if (engineInitPromise) return engineInitPromise;
+  engineStatus = "loading";
+  updateEngineBadge();
+  engineInitPromise = engine
+    .init()
+    .then(() => {
+      engineStatus = "ready";
+      engineFailedAt = 0;
+    })
+    .catch((err) => {
+      console.error("Stockfish init failed", err);
+      engineStatus = "error";
+      engineFailedAt = Date.now();
+    })
+    .finally(() => {
+      engineInitPromise = null;
+      updateEngineBadge();
+    })
+    .then(() => engineStatus === "ready");
+  return engineInitPromise;
+}
+
+function isHumanTurn() {
+  if (state.gameOver || state.busy) return false;
+  if (state.mode === "pvp") return true;
+  const hc = humanColorFor();
+  if (hc) return chess.turn() === hc;
+  if (state.mode === "puzzle") return state.puzzleStep % 2 === 0;
+  return false;
+}
+
+function moveToUci(m) {
+  return m.from + m.to + (m.promotion || "");
+}
+function uciToMove(uci) {
+  if (!uci || uci.length < 4) return null;
+  const from = uci.slice(0, 2);
+  const to = uci.slice(2, 4);
+  const promotion = uci.length > 4 ? uci[4] : undefined;
+  return { from, to, ...(promotion ? { promotion } : {}) };
+}
+function findLegal(from, to, promotion) {
+  return chess.moves({ verbose: true }).find(
+    (m) => m.from === from && m.to === to && (!promotion || m.promotion === promotion)
+  );
+}
+
+// Scripted opening books for the streamer clones (mirrors src/main.cpp).
+function bookMove(bot) {
+  const hist = chess.history();
+  const white = chess.turn() === "w";
+  let book = null;
+  let maxSteps = 0;
+  if (white) {
+    if (bot.name === "Ritty") {
+      book = ["e2e4", "d2d4", "b1c3", "c3e4", "e4g5", "g5f7"];
+      maxSteps = 6;
+    } else if (bot.name === "Mevy") {
+      book = ["d2d4", "c2c4"];
+      maxSteps = 2;
+    } else if (bot.name === "Rosy") {
+      book = ["d2d4", "c1f4", "e2e3"];
+      maxSteps = 3;
+    } else if (bot.name === "Hiku") {
+      book = ["e2e4", "e1e2"];
+      maxSteps = 2;
+    } else if (bot.name === "Anny") {
+      book = ["d2d4"];
+      maxSteps = 1;
+    }
+  } else {
+    if (bot.name === "Rosy" && hist[0] === "e4") {
+      book = ["e7e5", "g8f6", "b8c6", "d7c6", "f8c5", "c8g4", "d8h4"];
+      maxSteps = 7;
+    } else if (bot.name === "Mevy" && hist[0] === "d4") {
+      book = ["d7d5"];
+      maxSteps = 1;
+    }
+  }
+  if (!book) return null;
+  let step;
+  if (white) {
+    if (hist.length % 2 !== 0 || hist.length > 2 * (maxSteps - 1)) return null;
+    step = Math.floor(hist.length / 2);
+  } else {
+    if (hist.length % 2 === 0) return null;
+    step = Math.floor((hist.length - 1) / 2);
+  }
+  if (step < 0 || step >= maxSteps) return null;
+  const mv = uciToMove(book[step]);
+  return findLegal(mv.from, mv.to, mv.promotion) ? book[step] : null;
+}
+
+// ── Kilo Gateway (keyless free models) ───────────────────────────────────
+// Restored from the old terminal mode (commits 77535a5 / c1a2269^): the
+// gateway is OpenAI-compatible, lists free models at GET /models, and accepts
+// keyless POST /chat/completions for models flagged isFree / :free. No
+// Authorization header is ever sent. The reply is untrusted prose; the UCI
+// candidate is validated against the legal move list before playing it.
+function cacheKiloModels(list) {
+  try {
+    localStorage.setItem(KILO_CACHE, JSON.stringify(list));
+  } catch {
+    /* ignore */
+  }
+}
+function loadCachedKiloModels() {
+  try {
+    const v = JSON.parse(localStorage.getItem(KILO_CACHE) || "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function populateKiloSelect() {
+  const sel = $("#kilo-model");
+  if (!sel) return;
+  sel.innerHTML = "";
+  if (!state.kiloModels.length) {
+    const o = document.createElement("option");
+    o.value = "";
+    o.textContent = state.kiloLoadState === "loading" ? "loading…" : "no free models";
+    sel.appendChild(o);
+    return;
+  }
+  for (const id of state.kiloModels) {
+    const o = document.createElement("option");
+    o.value = id;
+    o.textContent = id;
+    sel.appendChild(o);
+  }
+  sel.value = state.kiloModel && state.kiloModels.includes(state.kiloModel) ? state.kiloModel : state.kiloModels[0];
+}
+
+let kiloFetchSeq = 0;
+let kiloInFlight = null;
+async function loadKiloModels(force = false) {
+  if (state.kiloModels.length && !force) {
+    populateKiloSelect();
+    if (state.mode === "kilo") renderStatus();
+    return;
+  }
+  if (!force && kiloInFlight) return kiloInFlight;
+  if (!force) {
+    const cached = loadCachedKiloModels();
+    if (cached.length) {
+      state.kiloModels = cached;
+      if (!state.kiloModel || !cached.includes(state.kiloModel)) state.kiloModel = cached[0];
+      state.kiloLoadState = "ready";
+      populateKiloSelect();
+      if (state.mode === "kilo") renderStatus();
+    }
+  }
+  const p = (async () => {
+    const seq = ++kiloFetchSeq;
+    state.kiloLoadState = state.kiloModels.length ? "ready" : "loading";
+    populateKiloSelect();
+    if (state.mode === "kilo") renderStatus();
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      const res = await fetch(`${KILO_BASE}/models`, { headers: { Accept: "application/json" }, signal: ctrl.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = await res.json();
+      if (seq !== kiloFetchSeq) return;
+      const rows = Array.isArray(body) ? body : Array.isArray(body && body.data) ? body.data : [];
+      const free = [...new Set(
+        rows
+          .filter((m) => m && typeof m.id === "string" && (m.isFree === true || /:free$/i.test(m.id)))
+          .map((m) => m.id)
+      )].sort();
+      if (!free.length) throw new Error("no free models listed");
+      state.kiloModels = free;
+      if (!free.includes(state.kiloModel)) state.kiloModel = free[0];
+      state.kiloLoadState = "ready";
+      cacheKiloModels(free);
+      populateKiloSelect();
+      if (state.mode === "kilo") renderStatus();
+    } catch (err) {
+      if (seq !== kiloFetchSeq) return;
+      const message = err && err.name === "AbortError" ? "request timed out" : err.message;
+      state.kiloLoadState = state.kiloModels.length ? "ready" : "error";
+      if (state.mode === "kilo") {
+        renderStatus();
+        if (force || !state.kiloModels.length) setStatus(`Kilo models: ${message}`, "err");
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+  if (!force) kiloInFlight = p;
+  try {
+    await p;
+  } finally {
+    if (kiloInFlight === p) kiloInFlight = null;
+  }
+}
+
+function extractKiloMove(text, legalUci) {
+  const legal = new Set(legalUci.map((u) => u.toLowerCase()));
+  if (!text) return null;
+  // tool calls / JSON replies like {"move":"e2e4"}
+  const jsonMatch = String(text).match(/"(?:move|uci)"\s*:\s*"([^"]+)"/i);
+  if (jsonMatch && legal.has(jsonMatch[1].toLowerCase())) return jsonMatch[1].toLowerCase();
+  const re = /\b([a-h][1-8][a-h][1-8][qrbn]?)\b/gi;
+  let m;
+  while ((m = re.exec(text))) {
+    const cand = m[1].toLowerCase();
+    if (legal.has(cand)) return cand;
+  }
+  return null;
+}
+
+async function kiloMove(model) {
+  const legal = chess.moves({ verbose: true });
+  const legalUci = legal.map(moveToUci);
+  const side = chess.turn() === "w" ? "White" : "Black";
+  const prompt =
+    `Position FEN: ${chess.fen()}\n` +
+    `You are playing ${side}. Legal moves (UCI): ${legalUci.join(", ")}\n` +
+    `Pick the strongest legal move. Reply with ONLY that move in UCI notation (example: e2e4).`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 60000);
+  try {
+    const res = await fetch(`${KILO_BASE}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: "You are a strong chess player. Reply with exactly one legal move in UCI notation and nothing else." },
+          { role: "user", content: prompt },
+        ],
+        max_tokens: 4096,
+        stream: false,
+      }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const j = await res.json();
+    const choice = j && j.choices && j.choices[0];
+    const msg = (choice && choice.message) || {};
+    let text = typeof msg.content === "string" ? msg.content : "";
+    if (Array.isArray(msg.content)) text = msg.content.map((c) => (c && c.text) || "").join(" ");
+    if (msg.tool_calls) {
+      for (const tc of msg.tool_calls) {
+        const arg = tc && tc.function && tc.function.arguments;
+        if (arg) text += " " + (typeof arg === "string" ? arg : JSON.stringify(arg));
+      }
+    }
+    const cand = extractKiloMove(text, legalUci);
+    if (!cand) {
+      const fr = choice && choice.finish_reason;
+      throw new Error(fr === "length" ? "reply hit the token limit while reasoning" : "reply had no legal move");
+    }
+    return cand;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function playFallbackMove(gen, fen, reason) {
+  let played = false;
+  if (await ensureEngine()) {
+    if (gen !== state.gen || state.gameOver || chess.fen() !== fen) return false;
+    try {
+      const res = await engine.bestMove(fen, { movetime: 700, timeoutMs: 12000 });
+      if (gen === state.gen && !state.gameOver && chess.fen() === fen && res.uci && applyUci(res.uci)) {
+        state.busy = false;
+        setChat(`${reason} — Stockfish stepped in.`);
+        afterMove(false);
+        played = true;
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+  if (played) return true;
+  if (gen !== state.gen || state.gameOver || chess.fen() !== fen) return false;
+  const fallback = randomLegalUci();
+  state.busy = false;
+  if (fallback && applyUci(fallback)) {
+    setChat(`${reason} — a random legal move was played.`);
+    afterMove(false);
+    return true;
+  }
+  return false;
+}
+
+async function runKiloTurn() {
+  if (state.gameOver || state.busy || state.mode !== "kilo") return;
+  if (chess.turn() === state.kiloSide) return;
+  const gen = state.gen;
+  let model = state.kiloModel;
+  if (!model) {
+    await loadKiloModels();
+    if (gen !== state.gen || state.gameOver || state.mode !== "kilo") return;
+    model = state.kiloModel;
+    if (!model) {
+      const fen = chess.fen();
+      state.busy = true;
+      setStatus("No Kilo free model available — trying Stockfish.", "warn");
+      const played = await playFallbackMove(gen, fen, "Kilo unavailable");
+      if (!played && gen === state.gen && !state.gameOver) {
+        state.busy = false;
+        renderAll();
+        setStatus("No Kilo free model available — try ↻ or pick a bot.", "err");
+      }
+      return;
+    }
+  }
+  const fen = chess.fen();
+  state.busy = true;
+  setStatus(`Kilo (${model}) is thinking…`, "warn");
+  try {
+    const uci = await kiloMove(model);
+    if (gen !== state.gen || state.gameOver || chess.fen() !== fen) return;
+    state.busy = false;
+    if (applyUci(uci)) {
+      setChat(`Kilo · ${model}: ${uci}`);
+      afterMove(false);
+      return;
+    }
+    setStatus("Kilo returned an illegal move.", "err");
+    renderAll();
+  } catch (err) {
+    if (gen !== state.gen || state.gameOver || chess.fen() !== fen) return;
+    setStatus(`Kilo failed: ${err.message} — trying Stockfish.`, "warn");
+    const played = await playFallbackMove(gen, fen, "Kilo unavailable");
+    if (!played && gen === state.gen && !state.gameOver) {
+      state.busy = false;
+      renderAll();
+      setStatus(`Kilo failed: ${err.message}`, "err");
+    }
+  }
+}
+
+function randomLegalUci() {
+  const moves = chess.moves({ verbose: true });
+  if (!moves.length) return null;
+  const m = moves[Math.floor(Math.random() * moves.length)];
+  return moveToUci(m);
+}
+
+async function chooseBotMove(bot) {
+  const book = bookMove(bot);
+  if (book) return book;
+  const legal = chess.moves({ verbose: true });
+  if (!legal.length) return null;
+  if (bot.random || (bot.blunderPct > 0 && Math.random() * 100 <= bot.blunderPct)) {
+    return moveToUci(legal[Math.floor(Math.random() * legal.length)]);
+  }
+  if (await ensureEngine()) {
+    try {
+      const res = await engine.bestMove(chess.fen(), {
+        depth: bot.depth || 0,
+        movetime: bot.moveTimeMs || (bot.depth ? 0 : 300),
+        timeoutMs: Math.max(5000, (bot.moveTimeMs || 300) + 5000),
+        eloLimit: bot.eloLimit,
+        elo: bot.elo,
+        skill: bot.skill,
+        threads: bot.threads || 1,
+        hashMb: bot.hashMb || 16,
+      });
+      if (res.uci) {
+        const mv = uciToMove(res.uci);
+        if (findLegal(mv.from, mv.to, mv.promotion)) return res.uci;
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }
+  return moveToUci(legal[Math.floor(Math.random() * legal.length)]);
+}
+
+function speakBot(bot, kind = "own") {
+  if (!bot || Math.random() * 100 > bot.chatPct) return;
+  let line = "";
+  if (kind === "own" && bot.ownChats && bot.ownChats.length) {
+    line = bot.ownChats[Math.floor(Math.random() * bot.ownChats.length)];
+  } else if (kind === "react" && bot.reactions && bot.reactions.length) {
+    line = bot.reactions[Math.floor(Math.random() * bot.reactions.length)];
+  } else if (kind === "win") line = bot.winLine || "";
+  else if (kind === "lose") line = bot.loseLine || "";
+  else if (kind === "draw") line = bot.drawLine || "";
+  if (line) {
+    setChat(`${bot.name}: “${line}”`);
+    clearTimeout(state.chatTimer);
+    state.chatTimer = setTimeout(() => setChat(""), 6000);
+  }
+}
+
+function clearAnnotations() {
+  state.arrows = [];
+  state.highlights.clear();
+}
+
+function boardPoint(sq) {
+  if (!sq || sq.length < 2) return null;
+  const f = FILES.indexOf(sq[0]);
+  const rank = Number(sq[1]) - 1;
+  if (f < 0 || rank < 0 || rank > 7) return null;
+  const c = state.orientation === "w" ? f : 7 - f;
+  const r = state.orientation === "w" ? 7 - rank : rank;
+  return { x: c + 0.5, y: r + 0.5 };
+}
+
+function renderArrows() {
+  const svg = $("#board-arrows");
+  if (!svg) return;
+  const colors = { yellow: "#f6f669", red: "#ef4444", blue: "#3b82f6", green: "#22c55e" };
+  let out = "";
+  for (const a of state.arrows) {
+    const p1 = boardPoint(a.from);
+    const p2 = boardPoint(a.to);
+    if (!p1 || !p2) continue;
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.1) continue;
+    const ux = dx / len;
+    const uy = dy / len;
+    const x1 = p1.x + ux * 0.22;
+    const y1 = p1.y + uy * 0.22;
+    const x2 = p2.x - ux * 0.3;
+    const y2 = p2.y - uy * 0.3;
+    const bx = x2 - ux * 0.3;
+    const by = y2 - uy * 0.3;
+    const px = -uy;
+    const py = ux;
+    const h1x = bx + px * 0.24;
+    const h1y = by + py * 0.24;
+    const h2x = bx - px * 0.24;
+    const h2y = by - py * 0.24;
+    const col = colors[a.color] || colors.yellow;
+    out += `<line x1="${x1}" y1="${y1}" x2="${bx}" y2="${by}" stroke="${col}" stroke-width="0.14" stroke-linecap="round" opacity="0.86"/><polygon points="${x2},${y2} ${h1x},${h1y} ${h2x},${h2y}" fill="${col}" opacity="0.92"/>`;
+  }
+  svg.innerHTML = out;
+}
+
+function renderBoard() {
+  const board = $("#board");
+  const hidePieces = state.mode === "blind" && !state.gameOver;
+  $("#board-wrap").classList.toggle("hidden-mode", hidePieces);
+  // legal targets from selected piece
+  let targets = [];
+  if (state.selected) {
+    targets = chess.moves({ verbose: true }).filter((m) => m.from === state.selected);
+  }
+  const checkedKing = chess.inCheck() ? findKing(chess.turn()) : null;
+  const rows = state.orientation === "w" ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+  const cols = state.orientation === "w" ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+  board.innerHTML = "";
+  for (const r of rows) {
+    for (const c of cols) {
+      const sq = FILES[c] + (r + 1);
+      const piece = chess.get(sq);
+      const div = document.createElement("div");
+      div.className = "sq " + ((r + c) % 2 === 0 ? "dark" : "light");
+      div.dataset.square = sq;
+      div.setAttribute("role", "gridcell");
+      div.setAttribute("aria-label", sq + (piece ? ` ${piece.color === "w" ? "white" : "black"} ${piece.type}` : ""));
+      if (!hidePieces) {
+        if (state.settings.showLast && state.lastMove && (state.lastMove.from === sq || state.lastMove.to === sq)) div.classList.add("last");
+        if (state.selected === sq) div.classList.add("sel");
+        const target = targets.find((m) => m.to === sq);
+        if (target) {
+          if (state.settings.showLegal) {
+            div.classList.add("legal");
+            if (piece || target.flags.includes("e")) div.classList.add("capture");
+          }
+        }
+        if (checkedKing === sq) div.classList.add("check");
+        if (state.hint && (state.hint.from === sq || state.hint.to === sq)) div.classList.add("hint");
+        if (state.highlights.has(sq)) div.classList.add("annot");
+      }
+      if (piece) {
+        const img = document.createElement("img");
+        img.className = "piece " + piece.color;
+        img.src = `vendor/pieces/${piece.color}${piece.type.toUpperCase()}.svg`;
+        img.alt = `${piece.color === "w" ? "White" : "Black"} ${piece.type}`;
+        img.draggable = false;
+        div.appendChild(img);
+      }
+      if (state.settings.showCoords) {
+        if (c === (state.orientation === "w" ? 0 : 7)) {
+          const co = document.createElement("span");
+          co.className = "coord";
+          co.textContent = r + 1;
+          div.appendChild(co);
+        }
+        if (r === (state.orientation === "w" ? 0 : 7)) {
+          const cf = document.createElement("span");
+          cf.className = "coord file";
+          cf.textContent = FILES[c];
+          div.appendChild(cf);
+        }
+      }
+      div.addEventListener("click", () => onSquareClick(sq));
+      board.appendChild(div);
+    }
+  }
+  renderMoves();
+  renderStatus();
+  updatePlayerBars();
+  renderArrows();
+  if (hidePieces) $("#board-arrows").innerHTML = "";
+}
+
+const CAP_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+const CAP_GLYPH = {
+  w: { q: "♕", r: "♖", b: "♗", n: "♘", p: "♙" },
+  b: { q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" },
+};
+
+function sideLabel(color) {
+  const sideName = color === "w" ? "White" : "Black";
+  if (state.mode === "battle") return `${botAt(color === "w" ? state.battleWhite : state.battleBlack).name} · ${sideName}`;
+  if (state.mode === "kilo") {
+    if (color === state.kiloSide) return `You · ${sideName}`;
+    return `Kilo${state.kiloModel ? " · " + state.kiloModel : ""} · ${sideName}`;
+  }
+  if (state.mode === "bot" || state.mode === "blind") {
+    if (color === state.humanSide) return `You · ${sideName}`;
+    return `${botAt(state.botIdx).name} · ${sideName}`;
+  }
+  if (state.mode === "puzzle") return `${color === "w" ? "You" : "Opponent"} · ${sideName}`;
+  return `${sideName} player`;
+}
+
+function updatePlayerBars() {
+  // Use move history's captured field so promotions never look like captures.
+  const captured = { w: [], b: [] };
+  const values = { w: 0, b: 0 };
+  for (const m of chess.history({ verbose: true })) {
+    if (!m.captured) continue;
+    const by = m.color;
+    const victim = by === "w" ? "b" : "w";
+    captured[by].push(CAP_GLYPH[victim][m.captured]);
+    values[by] += CAP_VALUE[m.captured] || 0;
+  }
+  const topColor = state.orientation === "w" ? "b" : "w";
+  const bottomColor = state.orientation === "w" ? "w" : "b";
+  const blindHide = state.mode === "blind" && !state.gameOver;
+  const fill = (color, top) => {
+    const bar = $(top ? "#player-top" : "#player-bottom");
+    const label = sideLabel(color);
+    const [who, ...rest] = label.split(" · ");
+    bar.querySelector(".who").textContent = (top ? "▲ " : "▼ ") + who;
+    bar.querySelector(".meta").textContent = rest.join(" · ") + (state.gameOver ? "" : chess.turn() === color ? " · to move" : "");
+    bar.classList.toggle("active", !state.gameOver && chess.turn() === color);
+    const cap = top ? $("#captured-top") : $("#captured-bottom");
+    const diff = values[color] - values[color === "w" ? "b" : "w"];
+    cap.innerHTML =
+      (blindHide ? "" : captured[color].join(" ")) +
+      (diff > 0 && !blindHide ? `<span class="adv">+${diff}</span>` : "");
+  };
+  fill(topColor, true);
+  fill(bottomColor, false);
+}
+
+function findKing(color) {
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const sq = FILES[c] + (r + 1);
+      const p = chess.get(sq);
+      if (p && p.type === "k" && p.color === color) return sq;
+    }
+  }
+  return null;
+}
+
+function renderMoves() {
+  const hist = chess.history();
+  const box = $("#moves");
+  box.innerHTML = "";
+  if (!hist.length) {
+    const empty = document.createElement("span");
+    empty.className = "empty";
+    empty.textContent = "No moves yet — click or drag a piece to start.";
+    box.appendChild(empty);
+    return;
+  }
+  for (let i = 0; i < hist.length; i += 2) {
+    const num = document.createElement("span");
+    num.className = "num";
+    num.textContent = `${i / 2 + 1}.`;
+    box.appendChild(num);
+    const w = document.createElement("span");
+    w.className = "ply" + (i === hist.length - 1 ? " cur" : "");
+    w.textContent = hist[i] || "";
+    box.appendChild(w);
+    const b = document.createElement("span");
+    b.className = "ply" + (i + 1 === hist.length - 1 ? " cur" : "");
+    b.textContent = hist[i + 1] || "";
+    box.appendChild(b);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderStatus() {
+  const turn = chess.turn() === "w" ? "White" : "Black";
+  $("#mode-pill").textContent =
+    state.mode === "pvp" ? "Pass & Play" :
+    state.mode === "bot" ? "VS Bot" :
+    state.mode === "blind" ? "Blindfold" :
+    state.mode === "battle" ? "Battle" :
+    state.mode === "kilo" ? "Kilo AI" : "Puzzle";
+  $("#turn-pill").textContent = state.gameOver ? "Game over" : `${turn} to move`;
+  const botText = botNameFor(state.mode);
+  $("#bot-pill").textContent = botText;
+  $("#bot-pill").style.display = botText ? "inline-flex" : "none";
+  if (state.mode === "bot" || state.mode === "blind") {
+    $("#bot-row").style.display = "flex";
+    $("#battle-row").style.display = "none";
+    $("#puzzle-row").style.display = "none";
+    $("#kilo-row").style.display = "none";
+  } else if (state.mode === "battle") {
+    $("#bot-row").style.display = "none";
+    $("#battle-row").style.display = "flex";
+    $("#puzzle-row").style.display = "none";
+    $("#kilo-row").style.display = "none";
+  } else if (state.mode === "puzzle") {
+    $("#bot-row").style.display = "none";
+    $("#battle-row").style.display = "none";
+    $("#puzzle-row").style.display = "flex";
+    $("#kilo-row").style.display = "none";
+  } else if (state.mode === "kilo") {
+    $("#bot-row").style.display = "none";
+    $("#battle-row").style.display = "none";
+    $("#puzzle-row").style.display = "none";
+    $("#kilo-row").style.display = "flex";
+  } else {
+    $("#bot-row").style.display = "none";
+    $("#battle-row").style.display = "none";
+    $("#puzzle-row").style.display = "none";
+    $("#kilo-row").style.display = "none";
+  }
+  $("#kilo-status").textContent =
+    state.kiloLoadState === "loading" ? "loading models…" :
+    state.kiloLoadState === "error" ? "models unavailable" :
+    state.kiloModels.length ? `${state.kiloModels.length} free` : "no free models";
+  if (state.mode === "puzzle") {
+    const p = PUZZLES[state.puzzleIdx];
+    $("#puzzle-info").textContent = `${p ? p.tier : ""} · ${state.puzzleSolved.has(state.puzzleIdx) ? "solved" : "unsolved"}`;
+  }
+  if (!state.gameOver) {
+    if (state.mode === "battle" && !state.battleRunning) {
+      setStatus("Battle: pick two opponents and press Start battle.", "warn");
+    } else if (chess.inCheck()) {
+      setStatus(`${turn} is in check!`, "warn");
+    } else {
+      const busyText =
+        state.mode === "puzzle" ? "Opponent replies…" :
+        state.mode === "kilo" && state.kiloModel ? `Kilo (${state.kiloModel}) is thinking…` :
+        "Opponent is thinking…";
+      setStatus(
+        state.busy ? busyText : isHumanTurn() ? `${turn} to move` : `${turn} to move — waiting for opponent`,
+        state.busy ? "warn" : ""
+      );
+    }
+  }
+}
+
+function canUndoMove() {
+  if (state.mode === "battle" || state.mode === "puzzle" || state.busy) return false;
+  const hc = humanColorFor();
+  if (hc) return chess.history({ verbose: true }).some((m) => m.color === hc);
+  return chess.history().length > 0;
+}
+
+function syncAnalysisButtons() {
+  const locked = state.hintBusy || state.analyseBusy;
+  $("#btn-hint").disabled = locked || state.gameOver || state.mode === "battle" || state.mode === "puzzle";
+  $("#btn-analyse").disabled = locked || state.mode === "battle";
+  syncMobileBar();
+}
+
+function syncMobileBar() {
+  $$("#mobile-bar button[data-proxy]").forEach((btn) => {
+    const target = $(btn.dataset.proxy);
+    if (target) btn.disabled = target.disabled;
+  });
+}
+
+function renderAll() {
+  renderBoard();
+  $("#btn-undo").disabled = !canUndoMove();
+  $("#btn-redo").disabled = state.redo.length === 0 || state.mode === "battle" || state.mode === "puzzle" || state.busy;
+  $("#btn-resign").disabled = state.gameOver || state.mode === "battle" || state.mode === "puzzle";
+  syncAnalysisButtons();
+  $("#btn-battle").disabled = state.mode !== "battle" || state.battleRunning;
+  $("#battle-white").disabled = state.mode === "battle" && state.battleRunning;
+  $("#battle-black").disabled = state.mode === "battle" && state.battleRunning;
+  syncMobileBar();
+  updateEngineBadge();
+}
+
+function setOverlay(html, onMount) {
+  const ov = $("#overlay");
+  const modal = $("#modal");
+  modal.innerHTML = html;
+  ov.classList.add("show");
+  if (onMount) onMount(modal);
+}
+function closeOverlay() {
+  $("#overlay").classList.remove("show");
+  $("#modal").innerHTML = "";
+}
+
+function showGameOver(title, detail) {
+  setOverlay(
+    `<h2>${title}</h2><p>${detail || ""}</p>
+     <div class="row"><button class="primary" id="ov-new">New game</button>
+     <button id="ov-close">Review board</button></div>`,
+    (modal) => {
+      modal.querySelector("#ov-new").onclick = () => {
+        closeOverlay();
+        if (state.mode === "puzzle") startPuzzle((state.puzzleIdx + 1) % PUZZLES.length);
+        else newGame();
+      };
+      modal.querySelector("#ov-close").onclick = closeOverlay;
+    }
+  );
+}
+
+function checkGameOver() {
+  if (state.gameOver) return;
+  if (chess.isCheckmate()) {
+    const winner = chess.turn() === "w" ? "Black" : "White";
+    finishGame(`Checkmate — ${winner} wins!`, `${winner} delivered mate.`);
+    return;
+  }
+  if (chess.isStalemate()) return finishGame("Draw — stalemate", "No legal moves, not in check.");
+  if (chess.isInsufficientMaterial()) return finishGame("Draw — insufficient material", "Neither side can mate.");
+  if (chess.isThreefoldRepetition()) return finishGame("Draw — threefold repetition", "The same position occurred three times.");
+  if (chess.isDraw()) return finishGame("Draw", "The game is drawn.");
+}
+
+function finishGame(title, detail) {
+  state.gen += 1;
+  state.gameOver = true;
+  state.busy = false;
+  state.battleRunning = false;
+  renderAll();
+  setStatus(title, title.includes("wins") ? "ok" : "warn");
+  // final bot chat line
+  if (state.mode === "bot" || state.mode === "blind") {
+    const bot = botAt(state.botIdx);
+    const winner = chess.isCheckmate() ? (chess.turn() === "w" ? "b" : "w") : null;
+    if (winner === state.humanSide) speakBot(bot, "lose");
+    else if (winner) speakBot(bot, "win");
+    else speakBot(bot, "draw");
+  }
+  if (state.mode !== "puzzle") showGameOver(title, detail);
+}
+
+function resetAnalysis(msg = "Press Analyse or Hint to call Stockfish.") {
+  state.hint = null;
+  state.evalScore = null;
+  $("#eval-fill").style.width = "50%";
+  $("#engine-line").textContent = msg;
+}
+
+function afterMove(byHuman) {
+  state.selected = null;
+  state.hint = null;
+  clearAnnotations();
+  const hist = chess.history({ verbose: true });
+  const last = hist[hist.length - 1];
+  playSound(chess.isCheckmate() || chess.isDraw() ? "end" : chess.inCheck() ? "check" : last && last.captured ? "capture" : "move");
+  resetAnalysis("Position changed — press Analyse for a fresh evaluation.");
+  if (state.mode === "puzzle") {
+    state.selected = null;
+    renderAll();
+    puzzleAdvance();
+    return;
+  }
+  renderAll();
+  checkGameOver();
+  if (state.gameOver) return;
+  if (byHuman && (state.mode === "bot" || state.mode === "blind")) speakBot(botAt(state.botIdx), "react");
+  scheduleTurn();
+}
+
+function scheduleTurn() {
+  if (state.gameOver || state.busy) return;
+  if (state.mode === "battle") {
+    if (state.battleRunning) setTimeout(runBattleTurn, 350);
+    return;
+  }
+  if (state.mode === "puzzle") return;
+  if ((state.mode === "bot" || state.mode === "blind") && chess.turn() !== state.humanSide) {
+    setTimeout(runBotTurn, 220);
+  }
+  if (state.mode === "kilo" && chess.turn() !== state.kiloSide) {
+    setTimeout(runKiloTurn, 220);
+  }
+}
+
+async function runBotTurn() {
+  if (state.mode !== "bot" && state.mode !== "blind") return;
+  if (state.gameOver || state.busy) return;
+  if (chess.turn() === state.humanSide) return;
+  const gen = state.gen;
+  state.busy = true;
+  renderStatus();
+  const bot = botAt(state.botIdx);
+  const uci = await chooseBotMove(bot);
+  if (gen !== state.gen) return;
+  state.busy = false;
+  if (!uci || state.gameOver) return;
+  if (applyUci(uci)) {
+    speakBot(bot, "own");
+    afterMove(false);
+  }
+}
+
+async function runBattleTurn() {
+  if (state.mode !== "battle") return;
+  if (state.gameOver || state.busy || !state.battleRunning) return;
+  const gen = state.gen;
+  state.busy = true;
+  renderStatus();
+  const idx = chess.turn() === "w" ? state.battleWhite : state.battleBlack;
+  const bot = botAt(idx);
+  const uci = await chooseBotMove(bot);
+  if (gen !== state.gen) return;
+  state.busy = false;
+  if (!uci || state.gameOver) return;
+  if (applyUci(uci)) {
+    speakBot(bot, "own");
+    afterMove(false);
+  }
+}
+
+function applyUci(uci) {
+  const mv = uciToMove(uci);
+  if (!mv) return false;
+  const legal = findLegal(mv.from, mv.to, mv.promotion);
+  if (!legal) return false;
+  try {
+    const promotion = mv.promotion || legal.promotion || undefined;
+    const m = chess.move({ from: mv.from, to: mv.to, ...(promotion ? { promotion } : {}) });
+    if (!m) return false;
+    state.lastMove = { from: m.from, to: m.to };
+    state.redo = [];
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function applyAndAfter(moveObj, byHuman = true) {
+  if (state.mode === "puzzle" && byHuman) {
+    const p = PUZZLES[state.puzzleIdx];
+    const expected = p.solution[state.puzzleStep];
+    const uci = moveObj.from + moveObj.to + (moveObj.promotion || "");
+    if (uci !== expected) {
+      state.selected = null;
+      renderBoard();
+      setStatus("Not the solution move — try again.", "err");
+      return false;
+    }
+  }
+  try {
+    const m = chess.move(moveObj);
+    if (!m) return false;
+    state.lastMove = { from: m.from, to: m.to };
+    state.redo = [];
+    if (state.mode === "puzzle" && byHuman) state.puzzleStep += 1;
+    afterMove(byHuman);
+    return true;
+  } catch {
+    setStatus("Illegal move", "err");
+    return false;
+  }
+}
+
+function tryMoveTo(from, to) {
+  const targets = chess.moves({ verbose: true }).filter((m) => m.from === from && m.to === to);
+  if (!targets.length) return false;
+  if (targets.length > 1 || targets[0].promotion) {
+    if (state.settings.autoQueen && targets.some((t) => t.promotion === "q")) {
+      applyAndAfter({ from, to, promotion: "q" });
+    } else {
+      askPromotion(targets, (promo) => applyAndAfter({ from, to, promotion: promo }));
+    }
+  } else {
+    applyAndAfter({ from, to });
+  }
+  return true;
+}
+
+function onSquareClick(sq) {
+  if (state.arrows.length || state.highlights.size) {
+    clearAnnotations();
+    renderBoard();
+    if (!isHumanTurn() || state.mode === "blind") return;
+  }
+  if (!isHumanTurn()) return;
+  if (state.mode === "blind") return; // blindfold: use typed moves
+  const piece = chess.get(sq);
+  if (state.selected && tryMoveTo(state.selected, sq)) return;
+  if (piece && piece.color === chess.turn()) {
+    state.selected = state.selected === sq ? null : sq;
+    renderBoard();
+  } else {
+    state.selected = null;
+    renderBoard();
+  }
+}
+
+function cleanupDrag() {
+  if (!drag) return;
+  window.removeEventListener("pointermove", onDragMove);
+  window.removeEventListener("pointerup", onDragUp);
+  window.removeEventListener("pointercancel", cancelDrag);
+  if (drag.ghost) drag.ghost.remove();
+  const el = $(`#board .sq[data-square="${drag.from}"]`);
+  if (el) el.classList.remove("dragging");
+  drag = null;
+}
+
+function cancelDrag() {
+  const had = drag && drag.moved;
+  cleanupDrag();
+  if (had) renderBoard();
+}
+
+function onBoardPointerDown(e) {
+  const sqEl = e.target.closest && e.target.closest(".sq");
+  if (!sqEl) return;
+  const square = sqEl.dataset.square;
+  if (e.button === 2) {
+    e.preventDefault();
+    annotDraft = {
+      from: square,
+      color: e.ctrlKey || e.metaKey ? "red" : e.altKey ? "blue" : e.shiftKey ? "green" : "yellow",
+    };
+    window.addEventListener("pointerup", onAnnotUp, { once: true });
+    return;
+  }
+  if (e.button !== 0 || !isHumanTurn() || state.mode === "blind" || drag) return;
+  const piece = chess.get(square);
+  if (!piece || piece.color !== chess.turn()) return;
+  drag = { from: square, startX: e.clientX, startY: e.clientY, moved: false, ghost: null };
+  window.addEventListener("pointermove", onDragMove);
+  window.addEventListener("pointerup", onDragUp, { once: true });
+  window.addEventListener("pointercancel", cancelDrag, { once: true });
+}
+
+function onDragMove(e) {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 5) return;
+  if (!drag.moved) {
+    drag.moved = true;
+    state.selected = drag.from;
+    renderBoard();
+    const el = $(`#board .sq[data-square="${drag.from}"]`);
+    if (el) {
+      el.classList.add("dragging");
+      const piece = chess.get(drag.from);
+      if (piece) {
+        const size = Math.max(38, Math.round(el.getBoundingClientRect().width || 64));
+        const ghost = document.createElement("div");
+        ghost.className = "drag-ghost";
+        ghost.style.width = size + "px";
+        ghost.style.height = size + "px";
+        const img = document.createElement("img");
+        img.src = `vendor/pieces/${piece.color}${piece.type.toUpperCase()}.svg`;
+        img.alt = "";
+        ghost.appendChild(img);
+        document.body.appendChild(ghost);
+        drag.ghost = ghost;
+      }
+    }
+  }
+  if (drag.ghost) {
+    drag.ghost.style.left = e.clientX + "px";
+    drag.ghost.style.top = e.clientY + "px";
+  }
+}
+
+function onDragUp(e) {
+  if (!drag) return;
+  const d = drag;
+  if (!d.moved) {
+    cleanupDrag();
+    return;
+  }
+  const targetEl = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".sq");
+  const to = targetEl ? targetEl.dataset.square : null;
+  cleanupDrag();
+  suppressClick = true;
+  setTimeout(() => {
+    suppressClick = false;
+  }, 0);
+  if (!to || to === d.from) {
+    renderBoard();
+    return;
+  }
+  if (!tryMoveTo(d.from, to)) {
+    const piece = chess.get(to);
+    if (piece && piece.color === chess.turn()) state.selected = to;
+    else state.selected = null;
+    renderBoard();
+  }
+}
+
+function onAnnotUp(e) {
+  if (!annotDraft) return;
+  const d = annotDraft;
+  annotDraft = null;
+  const targetEl = document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".sq");
+  const to = targetEl ? targetEl.dataset.square : null;
+  if (!to) return;
+  if (to === d.from) {
+    if (state.highlights.has(d.from)) state.highlights.delete(d.from);
+    else state.highlights.add(d.from);
+    renderBoard();
+    return;
+  }
+  const idx = state.arrows.findIndex((a) => a.from === d.from && a.to === to);
+  if (idx >= 0) state.arrows.splice(idx, 1);
+  else state.arrows.push({ from: d.from, to, color: d.color });
+  renderArrows();
+}
+
+function askPromotion(targets, cb) {
+  const choices = ["q", "r", "b", "n"].filter((p) => targets.some((t) => t.promotion === p));
+  const color = chess.turn();
+  setOverlay(
+    `<h2>Promote pawn</h2><div class="promo">${choices
+      .map((p) => `<button data-p="${p}"><img src="vendor/pieces/${color}${p.toUpperCase()}.svg" alt="${p}" width="42" height="42"></button>`)
+      .join("")}</div>`,
+    (modal) => {
+      modal.querySelectorAll("button").forEach((b) =>
+        b.addEventListener("click", () => {
+          closeOverlay();
+          cb(b.dataset.p);
+        })
+      );
+    }
+  );
+}
+
+// ── typed moves ──────────────────────────────────────────────────────────
+function submitTypedMove() {
+  if ($("#overlay").classList.contains("show")) return;
+  const input = $("#move-input");
+  const text = input.value.trim();
+  if (!text) return;
+  if (state.gameOver) {
+    setStatus("Game over — start a new game.", "warn");
+    return;
+  }
+  if (state.mode === "battle") {
+    setStatus("Battle mode is bot vs bot — use Start battle.", "warn");
+    return;
+  }
+  if (state.mode === "puzzle") {
+    if (!isHumanTurn()) {
+      setStatus("Wait for the opponent to move.", "warn");
+      return;
+    }
+    let legal = null;
+    const mv = uciToMove(text);
+    if (mv) {
+      legal = findLegal(mv.from, mv.to, mv.promotion) || findLegal(mv.from, mv.to, "q");
+    } else {
+      const norm = (s) => s.replace(/[+#]/g, "");
+      legal = chess
+        .moves({ verbose: true })
+        .find((m) => m.san === text || norm(m.san) === norm(text)) || null;
+    }
+    if (!legal) {
+      setStatus("Illegal move", "err");
+      return;
+    }
+    const uci = moveToUci(legal);
+    const expected = PUZZLES[state.puzzleIdx].solution[state.puzzleStep];
+    if (uci !== expected) {
+      setStatus("Not the solution move — try again.", "err");
+      return;
+    }
+    if (applyAndAfter(legal, true)) input.value = "";
+    return;
+  }
+  if ((state.mode === "bot" || state.mode === "blind" || state.mode === "kilo") && !isHumanTurn()) {
+    setStatus("Wait for the opponent to move.", "warn");
+    return;
+  }
+  // UCI coordinate input (e2e4, e7e8q) — chess.move() only takes SAN.
+  if (/^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(text)) {
+    const mv = uciToMove(text.toLowerCase());
+    const legal =
+      findLegal(mv.from, mv.to, mv.promotion) ||
+      (mv.promotion ? null : findLegal(mv.from, mv.to, "q"));
+    if (!legal) {
+      setStatus(`Illegal move: ${text}`, "err");
+      return;
+    }
+    if (applyAndAfter(legal, true)) input.value = "";
+    return;
+  }
+  const norm = (s) => s.replace(/[+#]/g, "");
+  const legal = chess
+    .moves({ verbose: true })
+    .find((m) => m.san === text || norm(m.san) === norm(text));
+  if (!legal) {
+    setStatus(`Illegal move: ${text}`, "err");
+    return;
+  }
+  if (applyAndAfter(legal, true)) input.value = "";
+}
+
+// ── puzzle flow ──────────────────────────────────────────────────────────
+function startPuzzle(idx) {
+  state.gen += 1;
+  state.games.puzzle = null;
+  state.mode = "puzzle";
+  state.startFen = PUZZLES[((idx % PUZZLES.length) + PUZZLES.length) % PUZZLES.length].fen;
+  state.puzzleIdx = ((idx % PUZZLES.length) + PUZZLES.length) % PUZZLES.length;
+  const psel = $("#puzzle-select");
+  if (psel) psel.value = String(state.puzzleIdx);
+  state.puzzleStep = 0;
+  state.selected = null;
+  state.lastMove = null;
+  state.gameOver = false;
+  state.busy = false;
+  state.battleRunning = false;
+  state.redo = [];
+  state.blind = false;
+  state.orientation = "w";
+  clearAnnotations();
+  clearTimeout(state.chatTimer);
+  setChat("");
+  resetAnalysis();
+  chess.load(PUZZLES[state.puzzleIdx].fen);
+  renderAll();
+  setStatus(`${PUZZLES[state.puzzleIdx].title} — find the move.`, "warn");
+}
+
+function puzzleSolvedNow() {
+  const p = PUZZLES[state.puzzleIdx];
+  state.gen += 1;
+  state.gameOver = true;
+  state.busy = false;
+  state.puzzleSolved.add(state.puzzleIdx);
+  saveSolved();
+  populateSelectors();
+  renderAll();
+  setStatus(`Puzzle solved! (${p.tier})`, "ok");
+  showGameOver("Puzzle solved!", p.title);
+}
+
+function puzzleAdvance() {
+  if (state.mode !== "puzzle") return;
+  const p = PUZZLES[state.puzzleIdx];
+  if (state.puzzleStep >= p.solution.length) {
+    puzzleSolvedNow();
+    return;
+  }
+  if (state.puzzleStep % 2 === 1) {
+    const gen = state.gen;
+    const idx = state.puzzleIdx;
+    state.busy = true;
+    setStatus("Opponent replies…", "warn");
+    setTimeout(() => {
+      if (gen !== state.gen || state.mode !== "puzzle" || state.puzzleIdx !== idx) return;
+      const uci = p.solution[state.puzzleStep];
+      state.busy = false;
+      if (applyUci(uci)) {
+        state.puzzleStep += 1;
+        state.selected = null;
+        renderAll();
+        puzzleAdvance();
+      } else {
+        renderAll();
+        setStatus("Puzzle response unavailable — press New to restart.", "err");
+      }
+    }, 320);
+  } else {
+    renderAll();
+    setStatus("Your move.", "ok");
+  }
+}
+
+// ── new games / modes ────────────────────────────────────────────────────
+function newChess() {
+  const fresh = new Chess();
+  // chess has no reset method exposed; load starting FEN
+  chess.load(fresh.fen());
+  state.startFen = fresh.fen();
+}
+function newGame() {
+  state.gen += 1;
+  state.games[state.mode] = null;
+  clearAnnotations();
+  state.gameOver = false;
+  state.busy = false;
+  state.battleRunning = false;
+  state.blind = state.mode === "blind";
+  state.selected = null;
+  state.lastMove = null;
+  state.redo = [];
+  state.hint = null;
+  state.evalScore = null;
+  state.puzzleStep = 0;
+  clearTimeout(state.chatTimer);
+  setChat("");
+  resetAnalysis();
+  if (state.mode === "puzzle") {
+    startPuzzle(state.puzzleIdx);
+    return;
+  }
+  newChess();
+  if (state.mode === "battle") {
+    state.orientation = "w";
+    renderAll();
+    setStatus("Battle: pick two opponents and press Start battle.", "warn");
+    return;
+  }
+  state.orientation =
+    state.mode === "kilo" ? state.kiloSide :
+    state.mode === "blind" || state.mode === "bot" ? state.humanSide : "w";
+  renderAll();
+  setStatus("New game — White to move.");
+  const gen = state.gen;
+  if ((state.mode === "bot" || state.mode === "blind") && state.humanSide === "b") {
+    scheduleTurn();
+  }
+  if (state.mode === "kilo" && state.kiloSide === "b") {
+    const loading = loadKiloModels();
+    if (state.kiloModel) scheduleTurn();
+    else loading.then(() => { if (gen === state.gen) scheduleTurn(); });
+  }
+  if (state.mode === "bot" || state.mode === "blind") {
+    const bot = botAt(state.botIdx);
+    setTimeout(() => {
+      if (gen !== state.gen) return;
+      if (bot.intro) {
+        setChat(`${bot.name}: “${bot.intro}”`);
+        clearTimeout(state.chatTimer);
+        state.chatTimer = setTimeout(() => setChat(""), 6000);
+      } else {
+        speakBot(bot, "own");
+      }
+    }, 350);
+  }
+}
+
+function saveCurrentMode() {
+  state.games[state.mode] = {
+    startFen: state.startFen,
+    moves: chess.history({ verbose: true }).map((m) => moveToUci(m)),
+    orientation: state.orientation,
+    lastMove: state.lastMove,
+    redo: state.redo.slice(),
+    gameOver: state.gameOver,
+    puzzleIdx: state.puzzleIdx,
+    puzzleStep: state.puzzleStep,
+  };
+}
+
+function restoreMode(mode) {
+  const snap = state.games[mode];
+  if (!snap) return false;
+  try {
+    chess.load(snap.startFen || START_FEN);
+    for (const u of snap.moves || []) {
+      const mv = uciToMove(u);
+      if (!mv) throw new Error("bad snapshot move");
+      const legal = findLegal(mv.from, mv.to, mv.promotion);
+      if (!legal) throw new Error("illegal snapshot move");
+      const promotion = mv.promotion || legal.promotion || undefined;
+      chess.move({ from: mv.from, to: mv.to, ...(promotion ? { promotion } : {}) });
+    }
+  } catch {
+    return false;
+  }
+  state.startFen = snap.startFen || START_FEN;
+  state.orientation = snap.orientation || (mode === "bot" || mode === "blind" ? state.humanSide : mode === "kilo" ? state.kiloSide : "w");
+  state.blind = mode === "blind";
+  state.lastMove = snap.lastMove || null;
+  state.redo = Array.isArray(snap.redo) ? snap.redo : [];
+  state.gameOver = !!snap.gameOver;
+  state.puzzleIdx = Number.isInteger(snap.puzzleIdx) ? ((snap.puzzleIdx % PUZZLES.length) + PUZZLES.length) % PUZZLES.length : 0;
+  state.puzzleStep = Number.isInteger(snap.puzzleStep) ? snap.puzzleStep : 0;
+  state.selected = null;
+  state.hint = null;
+  state.busy = false;
+  state.battleRunning = false;
+  clearAnnotations();
+  clearTimeout(state.chatTimer);
+  setChat("");
+  resetAnalysis();
+  if (mode === "puzzle") {
+    const psel = $("#puzzle-select");
+    if (psel) psel.value = String(state.puzzleIdx);
+  }
+  renderAll();
+  if (state.gameOver) {
+    setStatus("Game over — review the board or start a new game.", "warn");
+  } else if (mode === "battle") {
+    setStatus(chess.history().length ? "Battle paused — press Start battle to continue." : "Battle: pick two opponents and press Start battle.", "warn");
+  } else if (mode === "puzzle") {
+    if (state.puzzleStep % 2 === 1) puzzleAdvance();
+    else setStatus("Your move.", "ok");
+  } else {
+    scheduleTurn();
+  }
+  return true;
+}
+
+function setMode(mode) {
+  if (mode === state.mode) return;
+  saveCurrentMode();
+  state.gen += 1;
+  state.busy = false;
+  state.battleRunning = false;
+  state.mode = mode;
+  $$("#modes button").forEach((b) => {
+    const active = b.dataset.mode === mode;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  if (mode === "kilo") loadKiloModels();
+  if (restoreMode(mode)) return;
+  newGame();
+}
+
+function startBattle() {
+  if (state.mode !== "battle") return;
+  if (!chess.history().length || state.gameOver) newGame();
+  state.battleRunning = true;
+  renderAll();
+  setStatus(`Battle: ${botNameFor("battle")}`, "warn");
+  scheduleTurn();
+}
+
+// ── engine actions ───────────────────────────────────────────────────────
+async function runHint() {
+  if (!isHumanTurn()) {
+    setStatus("Hint is only available on your turn.", "warn");
+    return;
+  }
+  if (state.hintBusy || state.analyseBusy) return;
+  state.hintBusy = true;
+  syncAnalysisButtons();
+  const gen = state.gen;
+  const fen = chess.fen();
+  try {
+    const ok = await ensureEngine();
+    if (gen !== state.gen || chess.fen() !== fen) return;
+    if (!ok) {
+      setStatus("Stockfish is unavailable in this browser.", "err");
+      return;
+    }
+    setStatus("Stockfish is thinking…", "warn");
+    const res = await engine.bestMove(fen, { movetime: 450, timeoutMs: 12000 });
+    if (gen !== state.gen || chess.fen() !== fen) return;
+    if (res.uci) {
+      const mv = uciToMove(res.uci);
+      const legal = findLegal(mv.from, mv.to, mv.promotion);
+      const san = legal ? legal.san : res.uci;
+      state.hint = { from: mv.from, to: mv.to };
+      $("#engine-line").textContent = `Hint: ${san} (${res.uci})`;
+      renderBoard();
+      setStatus(`Hint: ${san}`, "ok");
+    } else {
+      setStatus("No hint available for this position.", "warn");
+    }
+  } catch (err) {
+    if (gen === state.gen && !state.gameOver) setStatus("Hint failed: " + err.message, "err");
+  } finally {
+    state.hintBusy = false;
+    syncAnalysisButtons();
+  }
+}
+
+async function runAnalyse() {
+  if (state.hintBusy || state.analyseBusy) return;
+  state.analyseBusy = true;
+  syncAnalysisButtons();
+  const gen = state.gen;
+  const fen = chess.fen();
+  try {
+    const ok = await ensureEngine();
+    if (gen !== state.gen || chess.fen() !== fen) return;
+    if (!ok) {
+      if (!state.gameOver) setStatus("Stockfish is unavailable in this browser.", "err");
+      return;
+    }
+    if (!state.gameOver) setStatus("Analysing position…", "warn");
+    const res = await engine.bestMove(fen, { movetime: 1200, timeoutMs: 15000 });
+    if (gen !== state.gen || chess.fen() !== fen) return;
+    state.evalScore = res.evalScore;
+    // UCI scores are side-to-move relative; flip to White's point of view.
+    const turnSide = fen.split(" ")[1] === "w" ? "w" : "b";
+    const sign = turnSide === "w" ? 1 : -1;
+    let evalText = "0.00";
+    let whitePct = 50;
+    if (res.evalScore && "mate" in res.evalScore) {
+      const rawMate = res.evalScore.mate;
+      if (rawMate === 0) {
+        const winner = turnSide === "w" ? "Black" : "White";
+        evalText = `${winner} mates (0)`;
+        whitePct = winner === "White" ? 100 : 0;
+      } else {
+        const m = rawMate * sign;
+        evalText = `${m > 0 ? "White" : "Black"} mates in ${Math.abs(m)}`;
+        whitePct = m > 0 ? 100 : 0;
+      }
+    } else if (res.evalScore && "cp" in res.evalScore) {
+      const cp = res.evalScore.cp * sign;
+      evalText = `${cp > 0 ? "+" : ""}${(cp / 100).toFixed(2)}`;
+      whitePct = Math.max(4, Math.min(96, 50 + cp / 12));
+    }
+    const mv = res.uci ? uciToMove(res.uci) : null;
+    let san = res.uci || "—";
+    if (mv) {
+      const legal = findLegal(mv.from, mv.to, mv.promotion);
+      if (legal) san = legal.san;
+    }
+    const side = turnSide === "w" ? "White" : "Black";
+    $("#engine-line").textContent = `Eval: ${evalText} (${side} to move)\nBest move: ${san}`;
+    $("#eval-fill").style.width = `${whitePct}%`;
+    if (!state.gameOver) setStatus("Analysis complete.", "ok");
+  } catch (err) {
+    if (gen === state.gen && !state.gameOver) setStatus("Analysis failed: " + err.message, "err");
+  } finally {
+    state.analyseBusy = false;
+    syncAnalysisButtons();
+  }
+}
+
+// ── export / import ──────────────────────────────────────────────────────
+function buildPgn() {
+  const hist = chess.history();
+  let out = "";
+  for (let i = 0; i < hist.length; i += 2) {
+    out += `${i / 2 + 1}. ${hist[i]}${hist[i + 1] ? " " + hist[i + 1] : ""} `;
+  }
+  const clean = (s) => String(s).replace(/"/g, "");
+  let white = "Player";
+  let black = "Player";
+  if (state.mode === "battle") {
+    white = botAt(state.battleWhite).name;
+    black = botAt(state.battleBlack).name;
+  } else if (state.mode === "bot" || state.mode === "blind") {
+    if (state.humanSide === "w") black = botAt(state.botIdx).name;
+    else white = botAt(state.botIdx).name;
+  } else if (state.mode === "kilo") {
+    const name = `Kilo${state.kiloModel ? " (" + state.kiloModel + ")" : ""}`;
+    if (state.kiloSide === "w") black = name;
+    else white = name;
+  }
+  let result = "*";
+  if (chess.isCheckmate()) result = chess.turn() === "w" ? "0-1" : "1-0";
+  else if (chess.isStalemate() || chess.isInsufficientMaterial() || chess.isThreefoldRepetition() || chess.isDraw()) result = "1/2-1/2";
+  const setup = state.startFen && state.startFen !== START_FEN
+    ? `[SetUp "1"]\n[FEN "${state.startFen}"]\n`
+    : "";
+  return `[Event "PlusaChess Web"]\n[Site "Browser"]\n[Date "${new Date().toISOString().slice(0, 10)}"]\n[White "${clean(white)}"]\n[Black "${clean(black)}"]\n[Result "${result}"]\n${setup}\n${out.trim()} ${result}`.trim() + "\n";
+}
+function showPgn() {
+  const pgn = buildPgn();
+  setOverlay(
+    `<h2>PGN</h2><textarea class="export" id="ov-text" readonly></textarea>
+     <div class="row"><button class="primary" id="ov-copy">Copy</button><button id="ov-close">Close</button></div>`,
+    (modal) => {
+      const ta = modal.querySelector("#ov-text");
+      ta.value = pgn;
+      modal.querySelector("#ov-copy").onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(pgn);
+          setStatus("PGN copied.", "ok");
+        } catch {
+          ta.select();
+        }
+      };
+      modal.querySelector("#ov-close").onclick = closeOverlay;
+    }
+  );
+}
+function showFen() {
+  const fen = chess.fen();
+  setOverlay(
+    `<h2>FEN</h2><textarea class="export" id="ov-text" readonly></textarea>
+     <div class="row"><button class="primary" id="ov-copy">Copy</button><button id="ov-close">Close</button></div>`,
+    (modal) => {
+      const ta = modal.querySelector("#ov-text");
+      ta.value = fen;
+      modal.querySelector("#ov-copy").onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(fen);
+          setStatus("FEN copied.", "ok");
+        } catch {
+          ta.select();
+        }
+      };
+      modal.querySelector("#ov-close").onclick = closeOverlay;
+    }
+  );
+}
+function showImport() {
+  setOverlay(
+    `<h2>Import FEN or PGN</h2><textarea class="export" id="ov-text" placeholder="Paste FEN or PGN…"></textarea>
+     <div class="row"><button class="primary" id="ov-load">Load</button><button id="ov-close">Cancel</button></div>`,
+    (modal) => {
+      modal.querySelector("#ov-load").onclick = () => {
+        const raw = modal.querySelector("#ov-text").value.trim();
+        if (!raw) return closeOverlay();
+        const isPgn = raw.includes("[") || /(^|\s)\d+\.\s*\S/.test(raw);
+        try {
+          // Validate on a scratch board first so a bad paste cannot corrupt the game.
+          const next = new Chess();
+          if (isPgn) next.loadPgn(raw);
+          else next.load(raw);
+          state.gen += 1;
+          chess.load(new Chess().fen());
+          if (isPgn) chess.loadPgn(raw);
+          else chess.load(raw);
+          const headers = isPgn && chess.header ? chess.header() : {};
+          state.startFen = headers.FEN || (isPgn ? START_FEN : chess.fen());
+          state.mode = "pvp";
+          $$("#modes button").forEach((b) => {
+            const active = b.dataset.mode === "pvp";
+            b.classList.toggle("active", active);
+            b.setAttribute("aria-selected", active ? "true" : "false");
+          });
+          state.gameOver = false;
+          state.busy = false;
+          state.battleRunning = false;
+          state.blind = false;
+          state.selected = null;
+          state.orientation = "w";
+          state.redo = [];
+          const hist = chess.history({ verbose: true });
+          const last = hist[hist.length - 1];
+          state.lastMove = last ? { from: last.from, to: last.to } : null;
+          state.hint = null;
+          state.games = {};
+          clearAnnotations();
+          clearTimeout(state.chatTimer);
+          setChat("");
+          resetAnalysis();
+          closeOverlay();
+          renderAll();
+          setStatus("Position loaded.");
+          checkGameOver();
+        } catch (err) {
+          setStatus("Invalid FEN/PGN: " + err.message, "err");
+        }
+      };
+      modal.querySelector("#ov-close").onclick = closeOverlay;
+    }
+  );
+}
+
+function flipBoard() {
+  state.orientation = state.orientation === "w" ? "b" : "w";
+  renderBoard();
+}
+
+function openSettings() {
+  const s = state.settings;
+  setOverlay(
+    `<h2>Board settings</h2>
+     <div class="settings-grid">
+       <div class="settings-row"><label for="set-coords">Show coordinates</label><input id="set-coords" type="checkbox" ${s.showCoords ? "checked" : ""}></div>
+       <div class="settings-row"><label for="set-legal">Show legal moves</label><input id="set-legal" type="checkbox" ${s.showLegal ? "checked" : ""}></div>
+       <div class="settings-row"><label for="set-last">Highlight last move</label><input id="set-last" type="checkbox" ${s.showLast ? "checked" : ""}></div>
+       <div class="settings-row"><label for="set-autoqueen">Auto-queen promotion</label><input id="set-autoqueen" type="checkbox" ${s.autoQueen ? "checked" : ""}></div>
+       <div class="settings-row"><label for="set-animate">Piece animations</label><input id="set-animate" type="checkbox" ${s.animate ? "checked" : ""}></div>
+       <div class="settings-row"><label for="set-sound">Move sounds</label><input id="set-sound" type="checkbox" ${state.soundOn ? "checked" : ""}></div>
+       <div class="settings-row"><label for="set-size">Board size <span id="set-size-val">${s.boardSize}px</span></label><input id="set-size" type="range" min="360" max="820" step="10" value="${s.boardSize}"></div>
+     </div>
+     <div class="row"><button id="set-reset" class="ghost">Reset defaults</button><button id="ov-close" class="primary">Done</button></div>`,
+    (modal) => {
+      const bindToggle = (id, key) => {
+        const el = modal.querySelector(`#${id}`);
+        el.addEventListener("change", () => {
+          state.settings[key] = el.checked;
+          saveSettings();
+          applySettings();
+          renderBoard();
+        });
+      };
+      bindToggle("set-coords", "showCoords");
+      bindToggle("set-legal", "showLegal");
+      bindToggle("set-last", "showLast");
+      bindToggle("set-autoqueen", "autoQueen");
+      bindToggle("set-animate", "animate");
+      modal.querySelector("#set-sound").addEventListener("change", (e) => {
+        state.soundOn = e.target.checked;
+        try {
+          localStorage.setItem("plusachess_sound", state.soundOn ? "1" : "0");
+        } catch {}
+        syncSoundButton();
+      });
+      const size = modal.querySelector("#set-size");
+      const val = modal.querySelector("#set-size-val");
+      size.addEventListener("input", () => {
+        state.settings.boardSize = Number(size.value);
+        val.textContent = `${size.value}px`;
+        saveSettings();
+        applySettings();
+      });
+      modal.querySelector("#set-reset").addEventListener("click", () => {
+        state.settings = { showCoords: true, showLegal: true, showLast: true, autoQueen: false, animate: true, boardSize: 560, focusMode: false };
+        saveSettings();
+        applySettings();
+        closeOverlay();
+        renderBoard();
+      });
+      modal.querySelector("#ov-close").addEventListener("click", closeOverlay);
+    }
+  );
+}
+
+function openHelp() {
+  const shortcuts = [
+    ["F", "Flip board"],
+    ["←", "Undo move"],
+    ["→", "Redo move"],
+    ["H", "Hint (Stockfish)"],
+    ["L", "Analyse position"],
+    ["S", "Toggle move sounds"],
+    ["Q / R / B / N", "Choose promotion piece"],
+    ["Esc", "Close dialogs / clear arrows"],
+    ["?", "Show this help"],
+  ];
+  setOverlay(
+    `<h2>Keyboard & mouse</h2>
+     <div class="shortcut-grid">${shortcuts.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join("")}</div>
+     <p class="hint-line" style="margin-top:.8rem">Drag pieces to move · right-click drag draws arrows (Ctrl red, Alt blue, Shift green) · right-click a square highlights it · click or drag to move.</p>
+     <div class="row"><button id="ov-close" class="primary">Got it</button></div>`,
+    (modal) => {
+      modal.querySelector("#ov-close").addEventListener("click", closeOverlay);
+    }
+  );
+}
+
+// ── undo / redo / resign ─────────────────────────────────────────────────
+function undoMove() {
+  if (!canUndoMove()) return;
+  const moves = [];
+  const pop = () => {
+    const hist = chess.history({ verbose: true });
+    if (!hist.length) return;
+    const last = hist[hist.length - 1];
+    moves.push({ from: last.from, to: last.to, promotion: last.promotion });
+    chess.undo();
+  };
+  const hc = humanColorFor();
+  pop();
+  if (hc) {
+    let guard = 0;
+    while (chess.history().length && chess.turn() !== hc && guard++ < 4) pop();
+  }
+  state.redo.push(...moves.reverse());
+  state.lastMove = null;
+  state.hint = null;
+  clearAnnotations();
+  resetAnalysis();
+  state.gameOver = false;
+  state.selected = null;
+  renderAll();
+  setStatus("Move undone.");
+  scheduleTurn();
+}
+function redoMove() {
+  if (!state.redo.length || state.busy || state.mode === "battle" || state.mode === "puzzle") return;
+  if (state.gameOver) return;
+  const hc = humanColorFor();
+  let steps = hc ? 2 : 1;
+  while (state.redo.length && steps > 0) {
+    const mv = state.redo.shift();
+    let m = null;
+    try {
+      m = chess.move(mv);
+    } catch {
+      break;
+    }
+    if (!m) break;
+    state.lastMove = { from: m.from, to: m.to };
+    steps -= 1;
+    if (hc && chess.turn() === hc) break;
+  }
+  state.selected = null;
+  state.hint = null;
+  clearAnnotations();
+  resetAnalysis();
+  renderAll();
+  checkGameOver();
+  if (!state.gameOver) scheduleTurn();
+}
+function resign() {
+  if (state.gameOver || state.mode === "battle" || state.mode === "puzzle") return;
+  state.gen += 1;
+  state.gameOver = true;
+  state.busy = false;
+  state.battleRunning = false;
+  const hc = humanColorFor();
+  let winner;
+  if (hc) winner = hc === "w" ? "Black" : "White";
+  else winner = chess.turn() === "w" ? "Black" : "White";
+  if (state.mode === "bot" || state.mode === "blind") {
+    const bot = botAt(state.botIdx);
+    speakBot(bot, "win");
+  }
+  renderAll();
+  setStatus(`${winner} wins by resignation.`, "warn");
+  showGameOver(`${winner} wins by resignation`, "You resigned.");
+}
+
+// ── wiring ───────────────────────────────────────────────────────────────
+function populateSelectors() {
+  const opts = BOTS.map((b, i) => `<option value="${i}">${b.name} — ${b.elo ? "Elo " + b.elo : "random"} · ${b.desc}</option>`).join("");
+  for (const id of ["#bot-select", "#battle-white", "#battle-black"]) {
+    $(id).innerHTML = opts;
+  }
+  populateKiloSelect();
+  $("#bot-select").value = String(state.botIdx);
+  $("#battle-white").value = String(state.battleWhite);
+  $("#battle-black").value = String(state.battleBlack);
+  const puz = PUZZLES.map(
+    (p, i) => `<option value="${i}">#${i + 1} · ${p.tier}${state.puzzleSolved.has(i) ? " ✓" : ""}</option>`
+  ).join("");
+  $("#puzzle-select").innerHTML = puz;
+  $("#puzzle-select").value = String(state.puzzleIdx);
+}
+
+function wireEvents() {
+  $$("#modes button").forEach((b) =>
+    b.addEventListener("click", () => setMode(b.dataset.mode))
+  );
+  $("#btn-sound").addEventListener("click", () => {
+    state.soundOn = !state.soundOn;
+    try {
+      localStorage.setItem("plusachess_sound", state.soundOn ? "1" : "0");
+    } catch {}
+    syncSoundButton();
+    playSound("move");
+  });
+  try {
+    const snd = localStorage.getItem("plusachess_sound");
+    if (snd !== null) state.soundOn = snd === "1";
+  } catch {}
+  syncSoundButton();
+  $("#board").addEventListener("pointerdown", onBoardPointerDown);
+  $("#board").addEventListener("contextmenu", (e) => e.preventDefault());
+  $("#board").addEventListener(
+    "click",
+    (e) => {
+      if (suppressClick) {
+        suppressClick = false;
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    },
+    true
+  );
+  $("#theme").addEventListener("change", (e) => {
+    document.documentElement.setAttribute("data-theme", e.target.value);
+    try {
+      localStorage.setItem("plusachess_theme", e.target.value);
+    } catch {}
+  });
+  try {
+    const th = localStorage.getItem("plusachess_theme");
+    if (th && THEMES.includes(th)) {
+      $("#theme").value = th;
+      document.documentElement.setAttribute("data-theme", th);
+    } else {
+      document.documentElement.setAttribute("data-theme", "green");
+    }
+  } catch {}
+  $("#bot-select").addEventListener("change", (e) => {
+    state.botIdx = Number(e.target.value);
+    if (state.mode === "bot" || state.mode === "blind") newGame();
+  });
+  $("#side-select").addEventListener("change", (e) => {
+    state.humanSide = e.target.value;
+    if (state.mode === "bot" || state.mode === "blind") newGame();
+  });
+  $("#kilo-model").addEventListener("change", (e) => {
+    state.kiloModel = e.target.value;
+    if (state.mode === "kilo") renderStatus();
+  });
+  $("#kilo-side").value = state.kiloSide;
+  $("#kilo-side").addEventListener("change", (e) => {
+    state.kiloSide = e.target.value;
+    if (state.mode === "kilo") newGame();
+  });
+  $("#btn-kilo-refresh").addEventListener("click", () => loadKiloModels(true));
+  $("#battle-white").addEventListener("change", (e) => {
+    state.battleWhite = Number(e.target.value);
+    if (state.mode === "battle" && !state.battleRunning) renderAll();
+  });
+  $("#battle-black").addEventListener("change", (e) => {
+    state.battleBlack = Number(e.target.value);
+    if (state.mode === "battle" && !state.battleRunning) renderAll();
+  });
+  $("#btn-battle").addEventListener("click", startBattle);
+  $("#mobile-bar").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-proxy]");
+    if (!btn || btn.disabled) return;
+    const target = $(btn.dataset.proxy);
+    if (target) target.click();
+  });
+  $("#puzzle-select").addEventListener("change", (e) => {
+    startPuzzle(Number(e.target.value));
+  });
+  $("#btn-new").addEventListener("click", newGame);
+  $("#btn-flip").addEventListener("click", flipBoard);
+  $("#btn-settings").addEventListener("click", openSettings);
+  $("#btn-help").addEventListener("click", openHelp);
+  $("#btn-focus").addEventListener("click", () => {
+    state.settings.focusMode = !state.settings.focusMode;
+    saveSettings();
+    applySettings();
+  });
+  $("#btn-undo").addEventListener("click", undoMove);
+  $("#btn-redo").addEventListener("click", redoMove);
+  $("#btn-hint").addEventListener("click", runHint);
+  $("#btn-analyse").addEventListener("click", runAnalyse);
+  $("#btn-resign").addEventListener("click", resign);
+  $("#btn-move").addEventListener("click", submitTypedMove);
+  $("#move-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitTypedMove();
+    }
+  });
+  $("#btn-pgn").addEventListener("click", showPgn);
+  $("#btn-fen").addEventListener("click", showFen);
+  $("#btn-import").addEventListener("click", showImport);
+  $("#btn-copy").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(buildPgn());
+      setStatus("PGN copied.", "ok");
+    } catch {
+      setStatus("Clipboard unavailable — use PGN and copy manually.", "warn");
+    }
+  });
+  $("#overlay").addEventListener("click", (e) => {
+    if (e.target.id === "overlay") closeOverlay();
+  });
+  document.addEventListener("keydown", (e) => {
+    if ($("#overlay").classList.contains("show")) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeOverlay();
+        return;
+      }
+      const promoBtn = $("#modal .promo button");
+      if (promoBtn) {
+        const key = e.key.toLowerCase();
+        const btn = $(`#modal .promo button[data-p="${key}"]`);
+        if (btn) {
+          e.preventDefault();
+          btn.click();
+        }
+      }
+      return;
+    }
+    const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape") {
+      if (state.arrows.length || state.highlights.size) {
+        clearAnnotations();
+        renderBoard();
+      }
+      return;
+    }
+    if (e.key === "?") {
+      e.preventDefault();
+      openHelp();
+      return;
+    }
+    switch (e.key.toLowerCase()) {
+      case "f":
+        e.preventDefault();
+        flipBoard();
+        break;
+      case "arrowleft":
+        e.preventDefault();
+        undoMove();
+        break;
+      case "arrowright":
+        e.preventDefault();
+        redoMove();
+        break;
+      case "h":
+        if (!$("#btn-hint").disabled) runHint();
+        break;
+      case "l":
+        if (!$("#btn-analyse").disabled) runAnalyse();
+        break;
+      case "s":
+        $("#btn-sound").click();
+        break;
+      default:
+        break;
+    }
+  });
+}
+
+// boot
+populateSelectors();
+wireEvents();
+applySettings();
+renderAll();
+updateEngineBadge();
+// Warm up Stockfish in the background so the first bot move/hint is instant.
+ensureEngine();

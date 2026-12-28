@@ -13,6 +13,28 @@ opponent — Stockfish.
 
 <!-- screenshots -->
 
+## Web version
+
+A full browser version lives at the repo root ([`index.html`](index.html)) and
+is live at https://mark44928.github.io/PlusaChess/ — Pass & Play, all 21 bots
+with their chat and gambit books, Blindfold, Battle mode, 50 puzzles, hints,
+Stockfish analysis, PGN/FEN import/export, themes and the restored **Kilo AI**
+mode (keyless free models from `ai-gateway.kilo.ai`, pick a free model and play
+against an LLM). Stockfish runs locally as a Web Worker (vendored
+`vendor/stockfish.js` + `vendor/stockfish.wasm`).
+
+Start it locally with:
+
+```sh
+make web        # serves http://localhost:8080/ (pick another port: make web WEB_PORT=9000)
+```
+
+or directly:
+
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1
+```
+
 ## Screenshots
 
 ## Features

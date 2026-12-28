@@ -1,0 +1,1111 @@
+export const PUZZLES = [
+ {
+  "fen": "1k6/8/1K6/8/P7/2P5/8/3Q4 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 1 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "d1d8"
+  ]
+ },
+ {
+  "fen": "8/8/k1K1Q3/7P/8/8/2P5/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 2 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "e6a2"
+  ]
+ },
+ {
+  "fen": "k7/P7/8/1Q6/8/7K/2P5/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 3 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "b5b8"
+  ]
+ },
+ {
+  "fen": "8/8/3P4/8/3P4/2K5/7Q/k7 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 4 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "h2b2"
+  ]
+ },
+ {
+  "fen": "k7/P7/1Q6/8/3K4/8/8/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 5 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "b6b8"
+  ]
+ },
+ {
+  "fen": "4k3/8/5K2/1P3Q2/6P1/8/8/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 6 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "f5c8"
+  ]
+ },
+ {
+  "fen": "8/8/8/5k1K/5P2/5P2/8/Q7 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 7 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "a1e5"
+  ]
+ },
+ {
+  "fen": "8/5P2/8/8/8/7Q/2K1P3/k7 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 8 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "h3a3"
+  ]
+ },
+ {
+  "fen": "k7/8/2K5/8/PQ6/8/8/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 9 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "b4b7"
+  ]
+ },
+ {
+  "fen": "6k1/Q7/7P/8/8/1KP5/8/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 10 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "a7g7"
+  ]
+ },
+ {
+  "fen": "8/4P3/8/8/6Q1/1P6/2K5/k7 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 11 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "g4a4"
+  ]
+ },
+ {
+  "fen": "2K5/kP6/8/8/1Q5P/8/8/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 12 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "b4a5"
+  ]
+ },
+ {
+  "fen": "8/8/1Q6/8/3P4/5K1k/8/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 13 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "b6h6"
+  ]
+ },
+ {
+  "fen": "8/8/8/6Q1/P7/2K5/8/3k4 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 14 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "g5d2"
+  ]
+ },
+ {
+  "fen": "4k3/Q7/5P2/8/8/8/7P/4K3 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 15 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "a7e7"
+  ]
+ },
+ {
+  "fen": "8/2Q5/k7/2P5/4P3/3K4/8/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 16 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "c7b6"
+  ]
+ },
+ {
+  "fen": "8/8/1P3K2/7k/5Q2/8/8/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 17 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "f4g5"
+  ]
+ },
+ {
+  "fen": "2k5/6P1/1K4Q1/8/8/8/8/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 18 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "g6e8"
+  ]
+ },
+ {
+  "fen": "8/k1K5/P7/4P3/8/8/6Q1/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 19 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "g2b7"
+  ]
+ },
+ {
+  "fen": "8/3K4/8/8/4P3/7k/5Q1P/8 w - - 0 1",
+  "tier": "Easy",
+  "title": "Puzzle 20 - Easy (mate in 1)",
+  "moves": 1,
+  "solution": [
+   "f2g3"
+  ]
+ },
+ {
+  "fen": "1Q6/3P4/5p2/8/4R3/1KPk4/6R1/8 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 21 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "e4d4",
+   "d3e3",
+   "b8g3"
+  ]
+ },
+ {
+  "fen": "7R/4p3/5k2/Q7/BP6/8/7B/2K5 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 22 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "a5e5",
+   "f6g6",
+   "a4e8"
+  ]
+ },
+ {
+  "fen": "8/2p5/1Q3K1P/8/1P6/pB6/2R2pk1/8 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 23 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "b6f2",
+   "g2h1",
+   "b3d5"
+  ]
+ },
+ {
+  "fen": "8/8/8/6B1/1k6/2R5/1P4pQ/4KR2 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 24 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "h2b8",
+   "b4a4",
+   "c3a3"
+  ]
+ },
+ {
+  "fen": "8/3K4/4p2p/6P1/8/6Q1/6pB/Bk6 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 25 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "g3b3",
+   "b1a1",
+   "h2e5"
+  ]
+ },
+ {
+  "fen": "8/5P2/3p4/1K1p2Q1/6Bp/5R2/1P6/k7 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 26 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "g5c1",
+   "a1a2",
+   "f3a3"
+  ]
+ },
+ {
+  "fen": "3BK1k1/1pP5/1Q4p1/8/8/4P3/8/2R5 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 27 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "b6g6",
+   "g8h8",
+   "d8f6"
+  ]
+ },
+ {
+  "fen": "2B5/k2KP1p1/4B3/8/3R4/8/8/5Q2 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 28 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "f1a6",
+   "a7b8",
+   "d4b4"
+  ]
+ },
+ {
+  "fen": "2Q5/8/8/8/8/B7/Kp1k2P1/4R3 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 29 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "a3b4",
+   "d2d3",
+   "c8c3"
+  ]
+ },
+ {
+  "fen": "8/2P2B2/1K5k/8/3p4/3p3p/B4Q2/8 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 30 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "f2f6",
+   "h6h7",
+   "f7g8"
+  ]
+ },
+ {
+  "fen": "8/8/8/1ppQ4/1k3KP1/R1p5/P7/2R2B2 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 31 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "c1b1",
+   "b4a3",
+   "d5b3"
+  ]
+ },
+ {
+  "fen": "4R3/2p5/Q6K/3k4/3B4/2P2p2/2p5/8 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 32 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "a6b5",
+   "d5d6",
+   "d4e5"
+  ]
+ },
+ {
+  "fen": "K7/p7/8/4k3/2Pp2QR/B7/7p/2R5 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 33 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "h4h5",
+   "e5f6",
+   "c1f1"
+  ]
+ },
+ {
+  "fen": "3k4/Q1p4p/R7/8/2P2R2/1R1K4/8/8 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 34 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "b3b8",
+   "d8d7",
+   "f4f7"
+  ]
+ },
+ {
+  "fen": "5KB1/3R1Q2/8/1R6/8/p3P3/p5k1/8 w - - 0 1",
+  "tier": "Medium",
+  "title": "Puzzle 35 - Medium (mate in 2)",
+  "moves": 3,
+  "solution": [
+   "b5g5",
+   "g2h1",
+   "f7h5"
+  ]
+ },
+ {
+  "fen": "4r2B/8/2pP4/4p3/4k1K1/8/5R2/3Q4 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 36 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "d1c2",
+   "e4e3",
+   "c2d2",
+   "e3e4",
+   "f2e2"
+  ]
+ },
+ {
+  "fen": "8/6p1/4R3/1K3B2/B2QpN2/pP4p1/8/3r1k2 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 37 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "d4d1",
+   "f1f2",
+   "d1e2",
+   "f2g1",
+   "e2g2"
+  ]
+ },
+ {
+  "fen": "8/3QP3/3R3p/B6K/8/8/p5B1/k7 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 38 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "a5c3",
+   "a1b1",
+   "g2e4",
+   "b1c1",
+   "d6d1"
+  ]
+ },
+ {
+  "fen": "8/2k5/6p1/p3RQ2/7B/5B1p/1K5P/8 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 39 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "f5f7",
+   "c7b6",
+   "h4f2",
+   "b6a6",
+   "f3e2"
+  ]
+ },
+ {
+  "fen": "4Q3/1k1p4/1P1K2p1/6R1/8/5pBp/8/2B5 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 40 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "e8d7",
+   "b7a6",
+   "d7c8",
+   "a6b6",
+   "c1e3"
+  ]
+ },
+ {
+  "fen": "2B5/r1R2P2/3B2K1/8/8/3Q3p/3p4/6k1 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 41 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "d3g3",
+   "g1f1",
+   "f7f8q",
+   "f1e2",
+   "c8g4"
+  ]
+ },
+ {
+  "fen": "6k1/3B4/4p2P/1R6/2p2p2/4Q3/2N5/5K2 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 42 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "e3e6",
+   "g8h7",
+   "e6f7",
+   "h7h6",
+   "b5h5"
+  ]
+ },
+ {
+  "fen": "5k2/8/3Kp1pR/4N3/2Q4B/5pP1/B2p4/7r w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 43 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "c4c8",
+   "f8g7",
+   "h6g6",
+   "g7h7",
+   "c8g8"
+  ]
+ },
+ {
+  "fen": "8/3k4/2Rp4/5p2/8/2K1BPQ1/7p/3B4 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 44 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "g3d6",
+   "d7e8",
+   "d6e6",
+   "e8d8",
+   "e3g5"
+  ]
+ },
+ {
+  "fen": "8/3k2r1/1P4p1/8/1NR5/2pK4/7Q/5B2 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 45 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "c4c7",
+   "d7e6",
+   "f1h3",
+   "e6f6",
+   "h2f4"
+  ]
+ },
+ {
+  "fen": "7R/5Bk1/4Q1p1/1N2P3/B1p5/3p4/8/2K5 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 46 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "h8h7",
+   "g7h7",
+   "e6g6",
+   "h7h8",
+   "g6h6"
+  ]
+ },
+ {
+  "fen": "6k1/2KQ3p/1R2pB2/8/3P4/6p1/6r1/8 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 47 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "d7e6",
+   "g8f8",
+   "e6e7",
+   "f8g8",
+   "b6b8"
+  ]
+ },
+ {
+  "fen": "6kr/1R6/8/p2pP3/8/1Q1K4/p7/5B2 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 48 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "b3d5",
+   "g8f8",
+   "d5c5",
+   "f8e8",
+   "c5e7"
+  ]
+ },
+ {
+  "fen": "k7/5p1K/p1P5/2BR4/2Q5/1p6/3p4/8 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 49 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "c4a6",
+   "a8b8",
+   "c5a7",
+   "b8c7",
+   "d5d7"
+  ]
+ },
+ {
+  "fen": "3r4/1p1p4/6K1/N7/4Pk2/5B2/5R2/3Q4 w - - 0 1",
+  "tier": "Hard",
+  "title": "Puzzle 50 - Hard (mate in 3)",
+  "moves": 5,
+  "solution": [
+   "f3g4",
+   "f4e3",
+   "d1d2",
+   "e3e4",
+   "f2e2"
+  ]
+ }
+];
+export const BOTS = [
+ {
+  "name": "Fib",
+  "elo": 0,
+  "random": true,
+  "depth": 0,
+  "moveTimeMs": 0,
+  "skill": 0,
+  "eloLimit": false,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 0,
+  "desc": "always dumb - pure random legal moves",
+  "intro": "fib?",
+  "reactions": [
+   "uh",
+   "fib fib fib?",
+   "oops"
+  ],
+  "ownChats": [
+   "fib!",
+   "..."
+  ],
+  "winLine": "fib wins?!",
+  "loseLine": "fib sad.",
+  "drawLine": "fib draw.",
+  "chatPct": 80
+ },
+ {
+  "name": "Jake",
+  "elo": 100,
+  "random": false,
+  "depth": 1,
+  "moveTimeMs": 200,
+  "skill": 0,
+  "eloLimit": false,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 50,
+  "desc": "beginner - shallow Stockfish, blunders constantly",
+  "intro": "hi i'm jake, be nice!",
+  "reactions": [
+   "nice!",
+   "cool!",
+   "wow"
+  ],
+  "ownChats": [
+   "jake did it!",
+   "ok"
+  ],
+  "winLine": "i won?!",
+  "loseLine": "gg you got me",
+  "drawLine": "draw ok",
+  "chatPct": 60
+ },
+ {
+  "name": "Kram",
+  "elo": 200,
+  "random": false,
+  "depth": 1,
+  "moveTimeMs": 250,
+  "skill": 0,
+  "eloLimit": false,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 30,
+  "desc": "shallow Stockfish, blunders often",
+  "intro": "kram here.",
+  "reactions": [
+   "good",
+   "hmm",
+   "interesting"
+  ],
+  "ownChats": [
+   "kram thinks",
+   "yes"
+  ],
+  "winLine": "kram wins",
+  "loseLine": "well played",
+  "drawLine": "draw is fine",
+  "chatPct": 50
+ },
+ {
+  "name": "Jacky",
+  "elo": 350,
+  "random": false,
+  "depth": 1,
+  "moveTimeMs": 230,
+  "skill": 0,
+  "eloLimit": false,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 40,
+  "desc": "beginner plus - shallow Stockfish, blunders often",
+  "intro": "jacky here!",
+  "reactions": [
+   "woah",
+   "ok!",
+   "hmm"
+  ],
+  "ownChats": [
+   "jacky got this",
+   "sure"
+  ],
+  "winLine": "jacky wins?!",
+  "loseLine": "gg well played",
+  "drawLine": "draw ok",
+  "chatPct": 55
+ },
+ {
+  "name": "Gux",
+  "elo": 500,
+  "random": false,
+  "depth": 2,
+  "moveTimeMs": 300,
+  "skill": 0,
+  "eloLimit": false,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 12,
+  "desc": "casual club level",
+  "intro": "let's play.",
+  "reactions": [
+   "nice move",
+   "ok",
+   "hmm"
+  ],
+  "ownChats": [
+   "gux likes this",
+   "sure"
+  ],
+  "winLine": "gux wins!",
+  "loseLine": "good game",
+  "drawLine": "fair draw",
+  "chatPct": 40
+ },
+ {
+  "name": "Rokid",
+  "elo": 1000,
+  "random": false,
+  "depth": 4,
+  "moveTimeMs": 350,
+  "skill": 1,
+  "eloLimit": false,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 0,
+  "desc": "decent club player",
+  "intro": "ready when you are.",
+  "reactions": [
+   "solid",
+   "sharp",
+   "hmm"
+  ],
+  "ownChats": [
+   "rokid says fine",
+   "ok"
+  ],
+  "winLine": "rokid wins",
+  "loseLine": "well played",
+  "drawLine": "draw ok",
+  "chatPct": 30
+ },
+ {
+  "name": "Mastas",
+  "elo": 1500,
+  "random": false,
+  "depth": 0,
+  "moveTimeMs": 500,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 0,
+  "desc": "strong club player - UCI_Elo 1500",
+  "intro": "let's see what you've got.",
+  "reactions": [
+   "strong move",
+   "careful now",
+   "interesting"
+  ],
+  "ownChats": [
+   "mastas approves",
+   "yes"
+  ],
+  "winLine": "mastas wins",
+  "loseLine": "excellent game",
+  "drawLine": "a draw it is",
+  "chatPct": 20
+ },
+ {
+  "name": "Hetras",
+  "elo": 2000,
+  "random": false,
+  "depth": 0,
+  "moveTimeMs": 800,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 0,
+  "desc": "expert strength - UCI_Elo 2000",
+  "intro": "expect precision.",
+  "reactions": [
+   "impressive",
+   "not bad",
+   "hm"
+  ],
+  "ownChats": [
+   "hetras concurs",
+   "yes"
+  ],
+  "winLine": "hetras wins",
+  "loseLine": "magnificent",
+  "drawLine": "drawn",
+  "chatPct": 15
+ },
+ {
+  "name": "Oro",
+  "elo": 2100,
+  "random": false,
+  "depth": 0,
+  "moveTimeMs": 900,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 0,
+  "desc": "club champion - UCI_Elo 2100",
+  "intro": "oro is ready.",
+  "reactions": [
+   "clean",
+   "ok",
+   "nice"
+  ],
+  "ownChats": [
+   "oro holds",
+   "yes"
+  ],
+  "winLine": "oro wins",
+  "loseLine": "good game",
+  "drawLine": "fair draw",
+  "chatPct": 12
+ },
+ {
+  "name": "Anny",
+  "elo": 2150,
+  "random": false,
+  "depth": 2,
+  "moveTimeMs": 400,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 15,
+  "desc": "WFM streamer - mum's openings dad's style",
+  "intro": "mum's openings dad's style.",
+  "reactions": [
+   "haha",
+   "wild",
+   "no way"
+  ],
+  "ownChats": [
+   "mum's openings",
+   "dad's style"
+  ],
+  "winLine": "anny wins aggressive",
+  "loseLine": "gg wholesome",
+  "drawLine": "fun draw",
+  "chatPct": 65
+ },
+ {
+  "name": "Ritty",
+  "elo": 2200,
+  "random": false,
+  "depth": 1,
+  "moveTimeMs": 350,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 20,
+  "desc": "CM streamer - Alien Gambit showman",
+  "intro": "Alien gambit my gambit my legacy.",
+  "reactions": [
+   "ALIEN!",
+   "chest thump",
+   "my legacy"
+  ],
+  "ownChats": [
+   "alien gambit",
+   "martian next"
+  ],
+  "winLine": "MY GAMBIT MY LEGACY",
+  "loseLine": "bamboozled gg",
+  "drawLine": "aliens draw",
+  "chatPct": 75
+ },
+ {
+  "name": "Pyx",
+  "elo": 2300,
+  "random": false,
+  "depth": 0,
+  "moveTimeMs": 1100,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 0,
+  "desc": "strong club - UCI_Elo 2300",
+  "intro": "pyx at your service.",
+  "reactions": [
+   "sharp",
+   "good",
+   "hmm"
+  ],
+  "ownChats": [
+   "pyx sees it",
+   "ok"
+  ],
+  "winLine": "pyx wins",
+  "loseLine": "well played",
+  "drawLine": "draw ok",
+  "chatPct": 10
+ },
+ {
+  "name": "Mevy",
+  "elo": 2400,
+  "random": false,
+  "depth": 3,
+  "moveTimeMs": 500,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 15,
+  "desc": "IM teacher - sacrificed the roooookkk meme",
+  "intro": "queen's gambit time.",
+  "reactions": [
+   "rook!",
+   "nice",
+   "hope chess"
+  ],
+  "ownChats": [
+   "queen's gambit time",
+   "botez gambit?"
+  ],
+  "winLine": "AND HE SACRIFICED THE ROOOOOKKK",
+  "loseLine": "hope chess gg",
+  "drawLine": "draw accepted",
+  "chatPct": 60
+ },
+ {
+  "name": "Rosy",
+  "elo": 2423,
+  "random": false,
+  "depth": 3,
+  "moveTimeMs": 600,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 5,
+  "desc": "IM calm traps - Stafford Gambit London Oh no",
+  "intro": "oh no my queen.",
+  "reactions": [
+   "oh no",
+   "stafford!",
+   "calm down"
+  ],
+  "ownChats": [
+   "london again",
+   "natural move"
+  ],
+  "winLine": "oh no my queen wins",
+  "loseLine": "natural move gg",
+  "drawLine": "calm draw",
+  "chatPct": 40
+ },
+ {
+  "name": "Sable",
+  "elo": 2500,
+  "random": false,
+  "depth": 0,
+  "moveTimeMs": 1300,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 0,
+  "desc": "master candidate - UCI_Elo 2500",
+  "intro": "sable watching.",
+  "reactions": [
+   "strong",
+   "careful",
+   "interesting"
+  ],
+  "ownChats": [
+   "sable concurs",
+   "yes"
+  ],
+  "winLine": "sable wins",
+  "loseLine": "excellent game",
+  "drawLine": "a draw it is",
+  "chatPct": 8
+ },
+ {
+  "name": "Tarn",
+  "elo": 2700,
+  "random": false,
+  "depth": 0,
+  "moveTimeMs": 1500,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 0,
+  "desc": "international master - UCI_Elo 2700",
+  "intro": "tarn awaits.",
+  "reactions": [
+   "impressive",
+   "solid",
+   "hm"
+  ],
+  "ownChats": [
+   "tarn agrees",
+   "fine"
+  ],
+  "winLine": "tarn wins",
+  "loseLine": "magnificent",
+  "drawLine": "drawn",
+  "chatPct": 6
+ },
+ {
+  "name": "Hiku",
+  "elo": 2792,
+  "random": false,
+  "depth": 2,
+  "moveTimeMs": 450,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 20,
+  "desc": "GM blitz king - Bongcloud troll don't care",
+  "intro": "literally don't care.",
+  "reactions": [
+   "bongcloud",
+   "literally don't care",
+   "ez"
+  ],
+  "ownChats": [
+   "speed run",
+   "adoption time"
+  ],
+  "winLine": "ADOPTED GG",
+  "loseLine": "ez gg",
+  "drawLine": "speedrun draw",
+  "chatPct": 25
+ },
+ {
+  "name": "Magey",
+  "elo": 2882,
+  "random": false,
+  "depth": 4,
+  "moveTimeMs": 1200,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 0,
+  "desc": "GOAT world champion - merciless unpleasant moves",
+  "intro": "be merciless.",
+  "reactions": [
+   "merciless",
+   "...",
+   "normal person"
+  ],
+  "ownChats": [
+   "unpleasant moves",
+   "counterattack"
+  ],
+  "winLine": "MERCILESS WIN",
+  "loseLine": "normal person gg",
+  "drawLine": "balance draw",
+  "chatPct": 5
+ },
+ {
+  "name": "Vale",
+  "elo": 2900,
+  "random": false,
+  "depth": 0,
+  "moveTimeMs": 1700,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 0,
+  "desc": "grandmaster level - UCI_Elo 2900",
+  "intro": "vale is focused.",
+  "reactions": [
+   "excellent",
+   "not bad",
+   "hmm"
+  ],
+  "ownChats": [
+   "vale approves",
+   "ok"
+  ],
+  "winLine": "vale wins",
+  "loseLine": "superb",
+  "drawLine": "draw ok",
+  "chatPct": 5
+ },
+ {
+  "name": "Rune",
+  "elo": 3100,
+  "random": false,
+  "depth": 0,
+  "moveTimeMs": 1900,
+  "skill": 20,
+  "eloLimit": true,
+  "threads": 1,
+  "hashMb": 16,
+  "blunderPct": 0,
+  "desc": "super grandmaster - UCI_Elo 3100",
+  "intro": "rune calculates.",
+  "reactions": [
+   "flawless",
+   "precision",
+   "..."
+  ],
+  "ownChats": [
+   "rune concurs",
+   "..."
+  ],
+  "winLine": "rune wins",
+  "loseLine": "brilliant",
+  "drawLine": "drawn",
+  "chatPct": 4
+ },
+ {
+  "name": "Nox",
+  "elo": 3200,
+  "random": false,
+  "depth": 0,
+  "moveTimeMs": 3000,
+  "skill": 20,
+  "eloLimit": false,
+  "threads": 4,
+  "hashMb": 64,
+  "blunderPct": 0,
+  "desc": "Stockfish at maximum strength",
+  "intro": "...",
+  "reactions": [
+   "...",
+   "...",
+   "..."
+  ],
+  "ownChats": [
+   "...",
+   "..."
+  ],
+  "winLine": "...",
+  "loseLine": "...",
+  "drawLine": "...",
+  "chatPct": 3
+ }
+];
