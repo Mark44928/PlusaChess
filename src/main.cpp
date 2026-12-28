@@ -1015,11 +1015,14 @@ int main(int argc, char** argv) {
             }
         } else {
             if (bot.name == std::string("Rosy") && !sans.empty() && sans[0] == "e4") {
-                static const char* const kStafford[] = {"e7e5", "g8f6", "b8c6", "d7c6", "f8c5", "c8g4", "d8h4"};
+                static const char* const kStafford[] = {"e7e5", "g8f6", "b8c6", "d7c6", "f8c5", "c8g4", "d8d4"};
                 bk = kStafford; maxSteps = 7;
             } else if (bot.name == std::string("Mevy") && !sans.empty() && sans[0] == "d4") {
                 static const char* const kQGD[] = {"d7d5"};
                 bk = kQGD; maxSteps = 1;
+            } else if (bot.name == std::string("Hiku") && !sans.empty() && sans[0] == "e4") {
+                static const char* const kBongcloudBlack[] = {"e7e5", "e8e7"};
+                bk = kBongcloudBlack; maxSteps = 2;
             }
         }
         if (!bk) return false;

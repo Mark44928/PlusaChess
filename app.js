@@ -279,11 +279,14 @@ function bookMove(bot) {
     }
   } else {
     if (bot.name === "Rosy" && hist[0] === "e4") {
-      book = ["e7e5", "g8f6", "b8c6", "d7c6", "f8c5", "c8g4", "d8h4"];
+      book = ["e7e5", "g8f6", "b8c6", "d7c6", "f8c5", "c8g4", "d8d4"];
       maxSteps = 7;
     } else if (bot.name === "Mevy" && hist[0] === "d4") {
       book = ["d7d5"];
       maxSteps = 1;
+    } else if (bot.name === "Hiku" && hist[0] === "e4") {
+      book = ["e7e5", "e8e7"];
+      maxSteps = 2;
     }
   }
   if (!book) return null;
@@ -557,7 +560,7 @@ async function chooseBotMove(bot) {
   if (book) return book;
   const legal = chess.moves({ verbose: true });
   if (!legal.length) return null;
-  if (bot.random || (bot.blunderPct > 0 && Math.random() * 100 <= bot.blunderPct)) {
+  if (bot.random || (bot.blunderPct > 0 && Math.random() * 100 < bot.blunderPct)) {
     return moveToUci(legal[Math.floor(Math.random() * legal.length)]);
   }
   if (await ensureEngine()) {
