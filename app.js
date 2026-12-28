@@ -969,6 +969,8 @@ function resetAnalysis(msg = "Press Analyse or Hint to call Stockfish.") {
   state.hint = null;
   state.evalScore = null;
   $("#eval-fill").style.width = "50%";
+  const label = $("#eval-label");
+  if (label) label.textContent = "0.00";
   $("#engine-line").textContent = msg;
 }
 
@@ -1590,55 +1592,75 @@ async function runHint() {
   }
 }
 
+function evalReading(score, turnSide) {
+  const sign = turnSide === "w" ? 1 : -1;
+  if (score && "mate" in score) {
+    const rawMate = score.mate;
+    if (rawMate === 0) {
+      const winner = turnSide === "w" ? "Black" : "White";
+      return { text: `${winner} mates (0)`, pct: winner === "White" ? 100 : 0 };
+    }
+    const m = rawMate * sign;
+    return { text: `${m > 0 ? "White" : "Black"} mates in ${Math.abs(m)}`, pct: m > 0 ? 100 : 0 };
+  }
+  if (score && "cp" in score) {
+    const cp = score.cp * sign;
+    return {
+      text: `${cp > 0 ? "+" : ""}${(cp / 100).toFixed(2)}`,
+      pct: Math.max(3, Math.min(97, 50 + Math.tanh(cp / 350) * 45)),
+    };
+  }
+  return { text: "0.00", pct: 50 };
+}
+
 async function runAnalyse() {
   if (state.hintBusy || state.analyseBusy) return;
   state.analyseBusy = true;
   syncAnalysisButtons();
   const gen = state.gen;
   const fen = chess.fen();
+  const turnSide = fen.split(" ")[1] === "w" ? "w" : "b";
+  const side = turnSide === "w" ? "White" : "Black";
   try {
+    if (!state.gameOver) setStatus("Analysing position…", "warn");
+    $("#engine-line").textContent = "Starting Stockfish…";
+    if (!engine.ready) $("#engine-line").textContent = "Loading Stockfish engine…";
     const ok = await ensureEngine();
     if (gen !== state.gen || chess.fen() !== fen) return;
     if (!ok) {
+      $("#engine-line").textContent = "Stockfish is unavailable in this browser.";
       if (!state.gameOver) setStatus("Stockfish is unavailable in this browser.", "err");
       return;
     }
-    if (!state.gameOver) setStatus("Analysing position…", "warn");
-    const res = await engine.bestMove(fen, { movetime: 1200, timeoutMs: 15000 });
+    const res = await engine.bestMove(fen, {
+      movetime: 1200,
+      timeoutMs: 15000,
+      onEval: (score) => {
+        if (gen !== state.gen || chess.fen() !== fen) return;
+        const live = evalReading(score, turnSide);
+        $("#eval-fill").style.width = `${live.pct}%`;
+        const liveLabel = $("#eval-label");
+        if (liveLabel) liveLabel.textContent = live.text;
+        const lean = live.pct > 50 ? "White better" : live.pct < 50 ? "Black better" : "level";
+        $("#engine-line").textContent = `Eval: ${live.text} (${side} to move) · ${lean}…`;
+      },
+    });
     if (gen !== state.gen || chess.fen() !== fen) return;
     state.evalScore = res.evalScore;
-    // UCI scores are side-to-move relative; flip to White's point of view.
-    const turnSide = fen.split(" ")[1] === "w" ? "w" : "b";
-    const sign = turnSide === "w" ? 1 : -1;
-    let evalText = "0.00";
-    let whitePct = 50;
-    if (res.evalScore && "mate" in res.evalScore) {
-      const rawMate = res.evalScore.mate;
-      if (rawMate === 0) {
-        const winner = turnSide === "w" ? "Black" : "White";
-        evalText = `${winner} mates (0)`;
-        whitePct = winner === "White" ? 100 : 0;
-      } else {
-        const m = rawMate * sign;
-        evalText = `${m > 0 ? "White" : "Black"} mates in ${Math.abs(m)}`;
-        whitePct = m > 0 ? 100 : 0;
-      }
-    } else if (res.evalScore && "cp" in res.evalScore) {
-      const cp = res.evalScore.cp * sign;
-      evalText = `${cp > 0 ? "+" : ""}${(cp / 100).toFixed(2)}`;
-      whitePct = Math.max(4, Math.min(96, 50 + cp / 12));
-    }
+    const reading = evalReading(res.evalScore, turnSide);
     const mv = res.uci ? uciToMove(res.uci) : null;
     let san = res.uci || "—";
     if (mv) {
       const legal = findLegal(mv.from, mv.to, mv.promotion);
       if (legal) san = legal.san;
     }
-    const side = turnSide === "w" ? "White" : "Black";
-    $("#engine-line").textContent = `Eval: ${evalText} (${side} to move)\nBest move: ${san}`;
-    $("#eval-fill").style.width = `${whitePct}%`;
+    $("#engine-line").textContent = `Eval: ${reading.text} (${side} to move)\nBest move: ${san}`;
+    $("#eval-fill").style.width = `${reading.pct}%`;
+    const finalLabel = $("#eval-label");
+    if (finalLabel) finalLabel.textContent = reading.text.replace(/^\+/, "+");
     if (!state.gameOver) setStatus("Analysis complete.", "ok");
   } catch (err) {
+    $("#engine-line").textContent = "Analysis failed: " + err.message;
     if (gen === state.gen && !state.gameOver) setStatus("Analysis failed: " + err.message, "err");
   } finally {
     state.analyseBusy = false;

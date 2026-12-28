@@ -12,6 +12,7 @@ export class Stockfish {
     this.evalScore = null;
     this.options = {};
     this.onError = null;
+    this.onEval = null;
   }
 
   _setOption(name, value) {
@@ -30,7 +31,16 @@ export class Stockfish {
     if (!text) return;
     if (text.startsWith("info ") && text.includes("score ")) {
       const m = text.match(/score (cp|mate) (-?\d+)/);
-      if (m) this.evalScore = m[1] === "mate" ? { mate: Number(m[2]) } : { cp: Number(m[2]) };
+      if (m) {
+        this.evalScore = m[1] === "mate" ? { mate: Number(m[2]) } : { cp: Number(m[2]) };
+        if (this.onEval) {
+          try {
+            this.onEval(this.evalScore);
+          } catch {
+            /* ignore listener errors */
+          }
+        }
+      }
     }
     const pending = this.waiters.slice();
     for (const w of pending) {
@@ -127,6 +137,7 @@ export class Stockfish {
     if (opts.threads) this._setOption("Threads", Math.min(4, opts.threads));
     if (opts.hashMb) this._setOption("Hash", Math.min(256, opts.hashMb));
     this.evalScore = null;
+    this.onEval = typeof opts.onEval === "function" ? opts.onEval : null;
     const best = this._waitFor((t) => t.startsWith("bestmove "), opts.timeoutMs || 15000);
     this._post(`position fen ${fen}`);
     const go = [];
@@ -142,6 +153,8 @@ export class Stockfish {
         /* ignore */
       }
       throw err;
+    } finally {
+      this.onEval = null;
     }
   }
 
