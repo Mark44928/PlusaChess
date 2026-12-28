@@ -63,6 +63,7 @@ function loadSettings() {
     animate: true,
     boardSize: 560,
     focusMode: false,
+    rotateOnMove: false,
   };
   try {
     const raw = JSON.parse(localStorage.getItem("plusachess_settings") || "null");
@@ -75,6 +76,7 @@ function loadSettings() {
       animate: raw.animate !== false,
       boardSize: Math.max(360, Math.min(820, Number.isFinite(Number(raw.boardSize)) ? Number(raw.boardSize) : 560)),
       focusMode: raw.focusMode === true,
+      rotateOnMove: raw.rotateOnMove === true,
     };
   } catch {
     return defaults;
@@ -1049,6 +1051,9 @@ function afterMove(byHuman) {
   const last = hist[hist.length - 1];
   playSound(chess.isCheckmate() || chess.isDraw() ? "end" : chess.inCheck() ? "check" : last && last.captured ? "capture" : "move");
   resetAnalysis("Position changed — press Analyse for a fresh evaluation.");
+  if (state.mode === "pvp" && state.settings.rotateOnMove && !chess.isGameOver()) {
+    state.orientation = chess.turn();
+  }
   if (state.mode === "puzzle") {
     state.selected = null;
     renderAll();
@@ -1830,6 +1835,20 @@ function reviewBoardHtml(fen, from, to) {
   }
   return html + `</div>`;
 }
+function reviewPhase(fen) {
+  const parts = String(fen || "").split(" ");
+  const placement = parts[0] || "";
+  let nonPawn = 0;
+  for (const ch of placement) {
+    if (ch === "q" || ch === "Q") nonPawn += 9;
+    else if (ch === "r" || ch === "R") nonPawn += 5;
+    else if (ch === "b" || ch === "B" || ch === "n" || ch === "N") nonPawn += 3;
+  }
+  const fullmove = Math.max(1, parseInt(parts[5] || "1", 10) || 1);
+  if (fullmove <= 10) return 1;
+  if (fullmove >= 25 || nonPawn <= 13) return 3;
+  return 2;
+}
 function reviewVerdict(loss, best) {
   if (best) return "Best";
   if (loss < 0.02) return "Excellent";
@@ -1884,8 +1903,9 @@ async function runGameReview() {
       bests.push(res.uci);
     }
     const plies = [];
-    const white = { acc: [], counts: {} };
-    const black = { acc: [], counts: {} };
+    const newSide = () => ({ acc: [], acpl: [], counts: {}, phases: { 1: [], 2: [], 3: [] } });
+    const white = newSide();
+    const black = newSide();
     for (let i = 0; i < hist.length; i++) {
       const before = evals[i];
       const after = evals[i + 1];
@@ -1897,7 +1917,13 @@ async function runGameReview() {
       const verdict = reviewVerdict(loss, best);
       const acc = reviewAccuracy(wBefore, wAfter);
       const side = color === "w" ? white : black;
+      const cpB = reviewEval(fens[i], before).cp;
+      const cpA = reviewEval(fens[i + 1], after).cp;
+      const lossCp = Math.max(0, color === "w" ? cpB - cpA : cpA - cpB);
+      const phase = reviewPhase(fens[i]);
       side.acc.push(acc);
+      side.acpl.push(lossCp);
+      side.phases[phase].push(acc);
       side.counts[verdict] = (side.counts[verdict] || 0) + 1;
       let bestSan = bests[i] || "—";
       if (bests[i]) {
@@ -1911,16 +1937,20 @@ async function runGameReview() {
           }
         } catch { /* keep uci */ }
       }
-      plies.push({ san: sans[i], color, verdict, acc, evalText: reviewEval(fens[i + 1], after).text, bestSan, best, fen: fens[i + 1], from: hist[i].from, to: hist[i].to });
+      plies.push({ san: sans[i], color, verdict, acc, lossCp, phase, evalText: reviewEval(fens[i + 1], after).text, bestSan, best, fen: fens[i + 1], from: hist[i].from, to: hist[i].to });
     }
     const avg = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
     const wa = avg(white.acc), ba = avg(black.acc);
     const cpSeries = evals.map((sc, i) => Math.max(-10, Math.min(10, reviewEval(fens[i], sc).cp / 100)));
     const pts = cpSeries.map((v, i) => `${Math.round((i / Math.max(1, cpSeries.length - 1)) * 100)},${Math.round(38 - (v / 10) * 34)}`).join(" ");
     const badge = (v) => `<span class="review-badge ${v.toLowerCase()}">${v}</span>`;
-    const summary = (name, data, acc) => `<div class="review-player"><strong>${name}</strong><span class="acc">${acc.toFixed(1)}% accuracy</span><span> · Best ${data.counts.Best || 0} · Inaccuracies ${data.counts.Inaccuracy || 0} · Mistakes ${data.counts.Mistake || 0} · Blunders ${data.counts.Blunder || 0}</span></div>`;
+    const phasePct = (arr) => arr.length ? `${Math.round(avg(arr))}%` : "-";
+    const acpl = (arr) => arr.length ? Math.round(avg(arr)) : 0;
+    const summary = (name, data, acc) => `<div class="review-player"><strong>${name}</strong><span class="acc">${acc.toFixed(1)}% accuracy</span><span> · ACPL ${acpl(data.acpl)} · O ${phasePct(data.phases[1])} M ${phasePct(data.phases[2])} E ${phasePct(data.phases[3])}</span><span> · Best ${data.counts.Best || 0} · Inaccuracies ${data.counts.Inaccuracy || 0} · Mistakes ${data.counts.Mistake || 0} · Blunders ${data.counts.Blunder || 0}</span></div>`;
     const rows = plies.map((p, i) => `<tr class="review-row" data-i="${i}" tabindex="0" role="button" aria-label="Preview move ${i + 1}: ${escHtml(p.san)}"><td class="review-move">${p.best ? "★" : ""} ${escHtml(p.san)}</td><td>${badge(p.verdict)}</td><td class="review-eval">${escHtml(p.evalText)}</td><td>${p.best ? "Best move" : "Best: " + escHtml(p.bestSan)}</td></tr>`).join("");
-    const coach = wa > ba + 8 ? `White was sharper (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).` : ba > wa + 8 ? `Black was sharper (${ba.toFixed(0)}% vs ${wa.toFixed(0)}%).` : `Very close game (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).`;
+    let coach = wa > ba + 8 ? `White was sharper (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).` : ba > wa + 8 ? `Black was sharper (${ba.toFixed(0)}% vs ${wa.toFixed(0)}%).` : `Very close game (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).`;
+    const worst = plies.filter((p) => p.verdict === "Blunder" || p.verdict === "Mistake").sort((a, b) => b.lossCp - a.lossCp)[0];
+    if (worst) coach += ` Biggest ${worst.verdict.toLowerCase()}: ${worst.color === "w" ? "White" : "Black"} ${worst.san}.`;
     setOverlay(
       `<h2>🧠 Game Review</h2>
        <div class="review-wrap">
@@ -2107,6 +2137,7 @@ function openSettings() {
        <div class="settings-row"><label for="set-last">Highlight last move</label><input id="set-last" type="checkbox" ${s.showLast ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-autoqueen">Auto-queen promotion</label><input id="set-autoqueen" type="checkbox" ${s.autoQueen ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-animate">Piece animations</label><input id="set-animate" type="checkbox" ${s.animate ? "checked" : ""}></div>
+       <div class="settings-row"><label for="set-rotate">Rotate board each move (pass &amp; play)</label><input id="set-rotate" type="checkbox" ${s.rotateOnMove ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-sound">Move sounds</label><input id="set-sound" type="checkbox" ${state.soundOn ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-size">Board size <span id="set-size-val">${s.boardSize}px</span></label><input id="set-size" type="range" min="360" max="820" step="10" value="${s.boardSize}"></div>
      </div>
@@ -2126,6 +2157,7 @@ function openSettings() {
       bindToggle("set-last", "showLast");
       bindToggle("set-autoqueen", "autoQueen");
       bindToggle("set-animate", "animate");
+      bindToggle("set-rotate", "rotateOnMove");
       modal.querySelector("#set-sound").addEventListener("change", (e) => {
         state.soundOn = e.target.checked;
         try {
@@ -2142,7 +2174,7 @@ function openSettings() {
         applySettings();
       });
       modal.querySelector("#set-reset").addEventListener("click", () => {
-        state.settings = { showCoords: true, showLegal: true, showLast: true, autoQueen: false, animate: true, boardSize: 560, focusMode: false };
+        state.settings = { showCoords: true, showLegal: true, showLast: true, autoQueen: false, animate: true, boardSize: 560, focusMode: false, rotateOnMove: false };
         saveSettings();
         applySettings();
         closeOverlay();
