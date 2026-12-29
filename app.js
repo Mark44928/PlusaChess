@@ -69,6 +69,9 @@ const state = {
   analyseBusy: false,
   reviewBusy: false,
   reviewRun: 0,
+  reviewCache: null,
+  autoTimer: 0,
+  autoToken: 0,
   settings: loadSettings(),
 };
 
@@ -82,6 +85,7 @@ function loadSettings() {
     boardSize: 640,
     focusMode: false,
     rotateOnMove: false,
+    autoAnalyse: true,
   };
   try {
     const raw = JSON.parse(localStorage.getItem("plusachess_settings") || "null");
@@ -95,6 +99,7 @@ function loadSettings() {
       boardSize: Math.max(360, Math.min(820, Number.isFinite(Number(raw.boardSize)) ? Number(raw.boardSize) : 640)),
       focusMode: raw.focusMode === true,
       rotateOnMove: raw.rotateOnMove === true,
+      autoAnalyse: raw.autoAnalyse !== false,
     };
   } catch {
     return defaults;
@@ -976,9 +981,10 @@ function syncReviewButtons() {
     const b = $(sel);
     if (b) b.disabled = locked || state.mode === "battle" &&!!state.battleRunning;
   }
+  syncAnalysisButtons();
 }
 function syncAnalysisButtons() {
-  const locked = state.hintBusy || state.analyseBusy;
+  const locked = state.hintBusy || state.analyseBusy || state.reviewBusy;
   $("#btn-hint").disabled = locked || state.gameOver || state.mode === "battle" || state.mode === "puzzle";
   $("#btn-analyse").disabled = locked || state.mode === "battle";
   syncMobileBar();
@@ -1019,11 +1025,35 @@ function closeOverlay() {
   $("#modal").innerHTML = "";
 }
 
+function autoScoreHtml(data) {
+  return `<div class="auto-score w"><span class="rp-label">White</span><strong>${data.wa.toFixed(1)}%</strong><small>accuracy</small></div>
+    <div class="auto-score b"><span class="rp-label">Black</span><strong>${data.ba.toFixed(1)}%</strong><small>accuracy</small></div>
+    <p class="auto-score-note">${escHtml(data.coach)}</p>`;
+}
+
 function showGameOver(title, detail) {
+  const canReview = state.mode !== "puzzle" && chess.history().length > 0;
+  const key = canReview ? reviewKey() : "";
+  const cached = canReview && state.reviewCache && state.reviewCache.key === key ? state.reviewCache.data : null;
+  const autoOn = canReview && state.settings.autoAnalyse;
   setOverlay(
-    `<h2>${title}</h2><p>${detail || ""}</p>
-     <div class="row"><button class="primary" id="ov-new">New game</button>
-     <button id="ov-close">Review board</button></div>`,
+    `<div class="result-head neutral">
+       <span class="result-kicker">${state.mode === "puzzle" ? "Puzzle" : "Game over"}</span>
+       <h2>${title}</h2>
+       <p>${detail || ""}</p>
+     </div>
+     <div class="result-body">
+       ${canReview ? `<div class="auto-review${cached ? " done" : ""}" id="auto-review-box">
+          <div class="auto-review-head"><h3>Auto analysis</h3><span id="auto-review-status">${cached ? "Analysis complete" : autoOn ? "Starting Stockfish…" : "Off — enable in settings"}</span></div>
+          ${autoOn ? `<div class="progress"><i id="auto-review-fill" style="width:${cached ? 100 : 0}%"></i></div>` : ""}
+          <div class="auto-scores" id="auto-review-scores">${cached ? autoScoreHtml(cached) : ""}</div>
+        </div>` : ""}
+       <div class="result-actions">
+         ${canReview ? `<button id="ov-review" class="primary" type="button"${autoOn && !cached ? " disabled" : ""}>Game Review</button>` : ""}
+         <button id="ov-new" class="secondary" type="button">${state.mode === "puzzle" ? "Next puzzle" : "New game"}</button>
+         <button id="ov-close" class="ghost" type="button">Review board</button>
+       </div>
+     </div>`,
     (modal) => {
       modal.querySelector("#ov-new").onclick = () => {
         closeOverlay();
@@ -1031,8 +1061,16 @@ function showGameOver(title, detail) {
         else newGame();
       };
       modal.querySelector("#ov-close").onclick = closeOverlay;
-    }
+      const reviewBtn = modal.querySelector("#ov-review");
+      if (reviewBtn) reviewBtn.onclick = () => {
+        const cache = state.reviewCache && state.reviewCache.key === reviewKey() ? state.reviewCache.data : null;
+        if (cache) showReviewModal(cache);
+        else runGameReview();
+      };
+    },
+    "modal-result"
   );
+  if (autoOn && !cached) autoReviewAfterGame(state.gen);
 }
 
 function checkGameOver() {
@@ -1067,12 +1105,90 @@ function finishGame(title, detail) {
 }
 
 function resetAnalysis(msg = "Press Analyse or Hint to call Stockfish.") {
+  cancelAutoAnalyse();
   state.hint = null;
   state.evalScore = null;
   $("#eval-fill").style.height = "50%";
   const label = $("#eval-label");
   if (label) label.textContent = "0.00";
   $("#engine-line").textContent = msg;
+}
+
+// ── automatic analysis (live eval + post-game review) ────────────────────
+function cancelAutoAnalyse() {
+  clearTimeout(state.autoTimer);
+  state.autoTimer = 0;
+  state.autoToken += 1;
+}
+function canAutoAnalyse() {
+  if (!state.settings.autoAnalyse || state.gameOver || state.busy) return false;
+  if (!["pvp", "bot", "kilo"].includes(state.mode)) return false;
+  if (state.mode === "bot" && chess.turn() !== state.humanSide) return false;
+  if (state.mode === "kilo" && chess.turn() !== state.kiloSide) return false;
+  return true;
+}
+function scheduleAutoAnalyse(delay = 260) {
+  cancelAutoAnalyse();
+  if (!canAutoAnalyse()) return;
+  const gen = state.gen;
+  const token = state.autoToken;
+  if (!state.hintBusy && !state.analyseBusy && !state.reviewBusy) {
+    const line = $("#engine-line");
+    if (line) line.textContent = "Evaluating position…";
+  }
+  state.autoTimer = setTimeout(() => {
+    state.autoTimer = 0;
+    runAutoAnalyse(gen, token);
+  }, delay);
+}
+async function runAutoAnalyse(gen, token) {
+  if (token !== state.autoToken || gen !== state.gen) return;
+  if (!canAutoAnalyse()) return;
+  if (state.hintBusy || state.analyseBusy || state.reviewBusy) {
+    state.autoTimer = setTimeout(() => runAutoAnalyse(gen, token), 400);
+    return;
+  }
+  const fen = chess.fen();
+  const turnSide = fen.split(" ")[1] === "w" ? "w" : "b";
+  const side = turnSide === "w" ? "White" : "Black";
+  try {
+    const ok = await ensureEngine();
+    if (token !== state.autoToken || gen !== state.gen || chess.fen() !== fen) return;
+    if (!ok) {
+      $("#engine-line").textContent = "Stockfish is unavailable in this browser.";
+      return;
+    }
+    const res = await engine.bestMove(fen, {
+      movetime: 450,
+      timeoutMs: 5000,
+      onEval: (score) => {
+        if (token !== state.autoToken || gen !== state.gen || chess.fen() !== fen) return;
+        const live = evalReading(score, turnSide);
+        $("#eval-fill").style.height = `${live.pct}%`;
+        const label = $("#eval-label");
+        if (label) label.textContent = live.text;
+        const lean = live.pct > 50 ? "White better" : live.pct < 50 ? "Black better" : "level";
+        $("#engine-line").textContent = `Eval: ${live.text} (${side} to move) · ${lean}…`;
+      },
+    });
+    if (token !== state.autoToken || gen !== state.gen || chess.fen() !== fen) return;
+    state.evalScore = res.evalScore;
+    const reading = evalReading(res.evalScore, turnSide);
+    const mv = res.uci ? uciToMove(res.uci) : null;
+    let san = res.uci || "—";
+    if (mv) {
+      const legal = findLegal(mv.from, mv.to, mv.promotion);
+      if (legal) san = legal.san;
+    }
+    $("#engine-line").textContent = `Eval: ${reading.text} (${side} to move)\nBest move: ${san}`;
+    $("#eval-fill").style.height = `${reading.pct}%`;
+    const label = $("#eval-label");
+    if (label) label.textContent = reading.text;
+  } catch (err) {
+    if (token === state.autoToken && gen === state.gen) {
+      $("#engine-line").textContent = "Auto analysis failed: " + err.message;
+    }
+  }
 }
 
 function afterMove(byHuman) {
@@ -1082,7 +1198,7 @@ function afterMove(byHuman) {
   const hist = chess.history({ verbose: true });
   const last = hist[hist.length - 1];
   playSound(chess.isCheckmate() || chess.isDraw() ? "end" : chess.inCheck() ? "check" : last && last.captured ? "capture" : "move");
-  resetAnalysis("Position changed — press Analyse for a fresh evaluation.");
+  resetAnalysis(state.settings.autoAnalyse ? "Evaluating position…" : "Position changed — press Analyse for a fresh evaluation.");
   if (state.mode === "pvp" && state.settings.rotateOnMove && !chess.isGameOver()) {
     state.orientation = chess.turn();
   }
@@ -1096,6 +1212,7 @@ function afterMove(byHuman) {
   checkGameOver();
   if (state.gameOver) return;
   if (byHuman && (state.mode === "bot" || state.mode === "blind")) speakBot(botAt(state.botIdx), "react");
+  scheduleAutoAnalyse();
   scheduleTurn();
 }
 
@@ -1563,6 +1680,9 @@ function newGame() {
   state.gameOver = false;
   state.busy = false;
   state.battleRunning = false;
+  state.reviewRun += 1;
+  state.reviewBusy = false;
+  state.reviewCache = null;
   state.blind = state.mode === "blind";
   state.selected = null;
   state.lastMove = null;
@@ -1611,6 +1731,7 @@ function newGame() {
       }
     }, 350);
   }
+  scheduleAutoAnalyse();
 }
 
 function saveCurrentMode() {
@@ -1708,7 +1829,8 @@ async function runHint() {
     setStatus("Hint is only available on your turn.", "warn");
     return;
   }
-  if (state.hintBusy || state.analyseBusy) return;
+  if (state.hintBusy || state.analyseBusy || state.reviewBusy) return;
+  cancelAutoAnalyse();
   state.hintBusy = true;
   syncAnalysisButtons();
   const gen = state.gen;
@@ -1764,7 +1886,8 @@ function evalReading(score, turnSide) {
 }
 
 async function runAnalyse() {
-  if (state.hintBusy || state.analyseBusy) return;
+  if (state.hintBusy || state.analyseBusy || state.reviewBusy) return;
+  cancelAutoAnalyse();
   state.analyseBusy = true;
   syncAnalysisButtons();
   const gen = state.gen;
@@ -1889,6 +2012,147 @@ function reviewVerdict(loss, best) {
   if (loss < 0.20) return "Mistake";
   return "Blunder";
 }
+function reviewKey() {
+  const hist = chess.history({ verbose: true });
+  return `${state.mode}|${state.startFen || START_FEN}|${hist.map((m) => moveToUci(m)).join(" ")}`;
+}
+
+function badgeHtml(v) {
+  const glyph = { Best: "★", Excellent: "!", Good: "✓", Inaccuracy: "?", Mistake: "?!", Blunder: "??" };
+  return `<span class="review-badge ${v.toLowerCase()}"><i>${glyph[v] || "•"}</i>${v}</span>`;
+}
+
+async function analyseGame(gen, runId, onProgress) {
+  const hist = chess.history({ verbose: true });
+  const startFen = state.startFen || START_FEN;
+  const fens = [startFen];
+  const sans = [];
+  const ucis = [];
+  const tmp = new Chess();
+  tmp.load(startFen);
+  for (const m of hist) {
+    sans.push(m.san);
+    ucis.push(moveToUci(m));
+    tmp.move(m.san);
+    fens.push(tmp.fen());
+  }
+  const ok = await ensureEngine();
+  if (!ok) throw new Error("Stockfish is unavailable in this browser.");
+  const evals = [];
+  const bests = [];
+  for (let i = 0; i < fens.length; i++) {
+    if (state.reviewRun !== runId || gen !== state.gen) return null;
+    if (onProgress) onProgress(i, fens.length);
+    const res = await engine.bestMove(fens[i], { movetime: 220, timeoutMs: 3500 });
+    if (state.reviewRun !== runId || gen !== state.gen) return null;
+    evals.push(res.evalScore);
+    bests.push(res.uci);
+  }
+  const plies = [];
+  const newSide = () => ({ acc: [], acpl: [], counts: {}, phases: { 1: [], 2: [], 3: [] } });
+  const white = newSide();
+  const black = newSide();
+  for (let i = 0; i < hist.length; i++) {
+    const before = evals[i];
+    const after = evals[i + 1];
+    const color = fens[i].split(" ")[1] === "w" ? "w" : "b";
+    const wBefore = reviewWin(before, fens[i], color === "w");
+    const wAfter = reviewWin(after, fens[i + 1], color === "w");
+    const loss = Math.max(0, wBefore - wAfter);
+    const best = bests[i] && ucis[i] === bests[i];
+    const verdict = reviewVerdict(loss, best);
+    const acc = reviewAccuracy(wBefore, wAfter);
+    const side = color === "w" ? white : black;
+    const cpB = reviewEval(fens[i], before).cp;
+    const cpA = reviewEval(fens[i + 1], after).cp;
+    const lossCp = Math.max(0, color === "w" ? cpB - cpA : cpA - cpB);
+    const phase = reviewPhase(fens[i]);
+    side.acc.push(acc);
+    side.acpl.push(lossCp);
+    side.phases[phase].push(acc);
+    side.counts[verdict] = (side.counts[verdict] || 0) + 1;
+    let bestSan = bests[i] || "—";
+    if (bests[i]) {
+      const t = new Chess();
+      try {
+        t.load(fens[i]);
+        const mv = uciToMove(bests[i]);
+        if (mv) {
+          const legal = t.moves({ verbose: true }).find((x) => x.from === mv.from && x.to === mv.to && (!mv.promotion || x.promotion === mv.promotion));
+          if (legal) bestSan = legal.san;
+        }
+      } catch { /* keep uci */ }
+    }
+    plies.push({ san: sans[i], color, verdict, acc, lossCp, phase, evalText: reviewEval(fens[i + 1], after).text, bestSan, best, fen: fens[i + 1], from: hist[i].from, to: hist[i].to });
+  }
+  const avg = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  const wa = avg(white.acc), ba = avg(black.acc);
+  const cpSeries = evals.map((sc, i) => Math.max(-10, Math.min(10, reviewEval(fens[i], sc).cp / 100)));
+  const pts = cpSeries.map((v, i) => `${Math.round((i / Math.max(1, cpSeries.length - 1)) * 100)},${Math.round(38 - (v / 10) * 34)}`).join(" ");
+  let coach = wa > ba + 8 ? `White was sharper (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).` : ba > wa + 8 ? `Black was sharper (${ba.toFixed(0)}% vs ${wa.toFixed(0)}%).` : `Very close game (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).`;
+  const worst = plies.filter((p) => p.verdict === "Blunder" || p.verdict === "Mistake").sort((a, b) => b.lossCp - a.lossCp)[0];
+  if (worst) coach += ` Biggest ${worst.verdict.toLowerCase()}: ${worst.color === "w" ? "White" : "Black"} ${worst.san}.`;
+  const areaPts = `0,0 100,0 ${pts.split(" ").reverse().join(" ")}`;
+  return { plies, white, black, wa, ba, coach, pts, areaPts };
+}
+
+function showReviewModal(data) {
+  const { plies, white, black, wa, ba, coach, pts, areaPts } = data;
+  const avg = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  const phasePct = (arr) => arr.length ? `${Math.round(avg(arr))}%` : "–";
+  const acpl = (arr) => arr.length ? Math.round(avg(arr)) : 0;
+  const summary = (name, side, acc, color) => `<div class="review-player ${color}">
+      <div class="rp-head">
+        <span class="rp-avatar"><img src="vendor/pieces/${color}K.svg" alt=""></span>
+        <span><span class="rp-label">${name}</span><strong>${color === "w" ? "White" : "Black"}</strong></span>
+        <span class="acc">${acc.toFixed(1)}%</span>
+      </div>
+      <div class="rp-stats">
+        <span>Best <b>${side.counts.Best || 0}</b></span>
+        <span>Excellent <b>${side.counts.Excellent || 0}</b></span>
+        <span>Good <b>${side.counts.Good || 0}</b></span>
+        <span>Inaccuracies <b>${side.counts.Inaccuracy || 0}</b></span>
+        <span>Mistakes <b>${side.counts.Mistake || 0}</b></span>
+        <span>Blunders <b>${side.counts.Blunder || 0}</b></span>
+      </div>
+      <div class="rp-phases">Opening ${phasePct(side.phases[1])} · Middlegame ${phasePct(side.phases[2])} · Endgame ${phasePct(side.phases[3])} · ACPL ${acpl(side.acpl)}</div>
+    </div>`;
+  const rows = plies.map((p, i) => `<tr class="review-row" data-i="${i}" tabindex="0" role="button" aria-label="Preview move ${i + 1}: ${escHtml(p.san)}"><td class="review-move">${Math.floor(i / 2) + 1}${p.color === "w" ? "." : "…"} ${escHtml(p.san)}</td><td>${badgeHtml(p.verdict)}</td><td class="review-eval">${escHtml(p.evalText)}</td><td class="review-best">${p.best ? "Best move" : "Best: " + escHtml(p.bestSan)}</td></tr>`).join("");
+  setOverlay(
+    `<div class="review-head"><h2>Game Review</h2><span class="review-sub">${plies.length} moves analysed</span></div>
+     <div class="review-wrap">
+       <div class="review-summary">${summary("White", white, wa, "w")}${summary("Black", black, ba, "b")}</div>
+       <div class="review-coach"><span class="coach-av"><img src="vendor/pieces/wN.svg" alt=""></span><p><strong>Coach:</strong> ${escHtml(coach)}</p></div>
+       <svg class="review-spark" viewBox="0 0 100 76" preserveAspectRatio="none" role="img" aria-label="Evaluation graph"><line class="mid" x1="0" y1="38" x2="100" y2="38"/><polygon class="eval-area" points="${areaPts}"/><polyline class="eval-line" points="${pts}"/></svg>
+       <div class="review-layout">
+         <div class="review-board-wrap" id="review-board-wrap"></div>
+         <div class="review-scroll"><table class="review-table"><thead><tr><th>Move</th><th>Verdict</th><th>Eval</th><th>Best</th></tr></thead><tbody>${rows}</tbody></table></div>
+       </div>
+       <div class="row"><button id="review-close" class="primary">Close</button></div>
+     </div>`,
+    (modal) => {
+      const boardWrap = modal.querySelector("#review-board-wrap");
+      const trs = [...modal.querySelectorAll(".review-row")];
+      const show = (idx) => {
+        const p = plies[idx];
+        if (!p || !boardWrap) return;
+        trs.forEach((tr) => tr.classList.toggle("sel", Number(tr.dataset.i) === idx));
+        boardWrap.innerHTML = reviewBoardHtml(p.fen, p.from, p.to);
+      };
+      trs.forEach((tr) => {
+        const idx = Number(tr.dataset.i);
+        tr.onclick = () => show(idx);
+        tr.onkeydown = (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); show(idx); }
+        };
+      });
+      if (trs.length) show(0);
+      modal.querySelector("#review-close").onclick = closeOverlay;
+    },
+    "modal-review"
+  );
+}
+
 async function runGameReview() {
   if (state.reviewBusy) return;
   const hist = chess.history({ verbose: true });
@@ -1896,150 +2160,87 @@ async function runGameReview() {
     setStatus("Play a few moves before running Game Review.", "warn");
     return;
   }
+  const key = reviewKey();
+  const cached = state.reviewCache && state.reviewCache.key === key ? state.reviewCache.data : null;
+  if (cached) {
+    showReviewModal(cached);
+    return;
+  }
   const gen = state.gen;
   const runId = ++state.reviewRun;
   state.reviewBusy = true;
   syncReviewButtons();
-  const startFen = state.startFen || START_FEN;
-  const fens = [startFen];
-  const sans = [];
-  const ucis = [];
+  setOverlay(
+    `<h2>Game Review</h2><p class="review-progress" id="review-progress">Starting Stockfish…</p>
+     <div class="progress"><i id="review-fill"></i></div>
+     <div class="row"><button id="review-cancel" class="secondary">Cancel</button></div>`,
+    (modal) => {
+      modal.querySelector("#review-cancel").onclick = () => {
+        state.reviewRun += 1;
+        state.reviewBusy = false;
+        syncReviewButtons();
+        closeOverlay();
+      };
+    }
+  );
   try {
-    const tmp = new Chess();
-    tmp.load(startFen);
-    for (const m of hist) {
-      sans.push(m.san);
-      ucis.push(moveToUci(m));
-      tmp.move(m.san);
-      fens.push(tmp.fen());
-    }
-    setOverlay(
-      `<h2>Game Review</h2><p class="review-progress" id="review-progress">Starting Stockfish…</p>
-       <div class="progress"><i id="review-fill"></i></div>
-       <div class="row"><button id="review-cancel" class="secondary">Cancel</button></div>`,
-      (modal) => { modal.querySelector("#review-cancel").onclick = () => { state.reviewRun += 1; state.reviewBusy = false; syncReviewButtons(); closeOverlay(); }; }
-    );
-    const ok = await ensureEngine();
-    if (!ok) throw new Error("Stockfish is unavailable in this browser.");
-    const evals = [];
-    const bests = [];
-    for (let i = 0; i < fens.length; i++) {
-      if (state.reviewRun !== runId || gen !== state.gen) return;
-      const progress = $(`#review-progress`);
-      if (progress) progress.textContent = `Analysing position ${i + 1} / ${fens.length}…`;
+    const data = await analyseGame(gen, runId, (i, n) => {
+      const progress = $("#review-progress");
+      if (progress) progress.textContent = `Analysing position ${i + 1} / ${n}…`;
       const fill = $("#review-fill");
-      if (fill) fill.style.width = `${Math.round((i / fens.length) * 100)}%`;
-      const res = await engine.bestMove(fens[i], { movetime: 220, timeoutMs: 3500 });
-      if (state.reviewRun !== runId || gen !== state.gen) return;
-      evals.push(res.evalScore);
-      bests.push(res.uci);
-    }
-    const plies = [];
-    const newSide = () => ({ acc: [], acpl: [], counts: {}, phases: { 1: [], 2: [], 3: [] } });
-    const white = newSide();
-    const black = newSide();
-    for (let i = 0; i < hist.length; i++) {
-      const before = evals[i];
-      const after = evals[i + 1];
-      const color = fens[i].split(" ")[1] === "w" ? "w" : "b";
-      const wBefore = reviewWin(before, fens[i], color === "w");
-      const wAfter = reviewWin(after, fens[i + 1], color === "w");
-      const loss = Math.max(0, wBefore - wAfter);
-      const best = bests[i] && ucis[i] === bests[i];
-      const verdict = reviewVerdict(loss, best);
-      const acc = reviewAccuracy(wBefore, wAfter);
-      const side = color === "w" ? white : black;
-      const cpB = reviewEval(fens[i], before).cp;
-      const cpA = reviewEval(fens[i + 1], after).cp;
-      const lossCp = Math.max(0, color === "w" ? cpB - cpA : cpA - cpB);
-      const phase = reviewPhase(fens[i]);
-      side.acc.push(acc);
-      side.acpl.push(lossCp);
-      side.phases[phase].push(acc);
-      side.counts[verdict] = (side.counts[verdict] || 0) + 1;
-      let bestSan = bests[i] || "—";
-      if (bests[i]) {
-        const t = new Chess();
-        try {
-          t.load(fens[i]);
-          const mv = uciToMove(bests[i]);
-          if (mv) {
-            const legal = t.moves({ verbose: true }).find((x) => x.from === mv.from && x.to === mv.to && (!mv.promotion || x.promotion === mv.promotion));
-            if (legal) bestSan = legal.san;
-          }
-        } catch { /* keep uci */ }
-      }
-      plies.push({ san: sans[i], color, verdict, acc, lossCp, phase, evalText: reviewEval(fens[i + 1], after).text, bestSan, best, fen: fens[i + 1], from: hist[i].from, to: hist[i].to });
-    }
-    const avg = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
-    const wa = avg(white.acc), ba = avg(black.acc);
-    const cpSeries = evals.map((sc, i) => Math.max(-10, Math.min(10, reviewEval(fens[i], sc).cp / 100)));
-    const pts = cpSeries.map((v, i) => `${Math.round((i / Math.max(1, cpSeries.length - 1)) * 100)},${Math.round(38 - (v / 10) * 34)}`).join(" ");
-    const badgeGlyph = { Best: "★", Excellent: "!", Good: "✓", Inaccuracy: "?", Mistake: "?!", Blunder: "??" };
-    const badge = (v) => `<span class="review-badge ${v.toLowerCase()}"><i>${badgeGlyph[v] || "•"}</i>${v}</span>`;
-    const phasePct = (arr) => arr.length ? `${Math.round(avg(arr))}%` : "–";
-    const acpl = (arr) => arr.length ? Math.round(avg(arr)) : 0;
-    const summary = (name, data, acc, color) => `<div class="review-player ${color}">
-        <div class="rp-head">
-          <span class="rp-avatar"><img src="vendor/pieces/${color}K.svg" alt=""></span>
-          <span><span class="rp-label">${name}</span><strong>${color === "w" ? "White" : "Black"}</strong></span>
-          <span class="acc">${acc.toFixed(1)}%</span>
-        </div>
-        <div class="rp-stats">
-          <span>Best <b>${data.counts.Best || 0}</b></span>
-          <span>Excellent <b>${data.counts.Excellent || 0}</b></span>
-          <span>Good <b>${data.counts.Good || 0}</b></span>
-          <span>Inaccuracies <b>${data.counts.Inaccuracy || 0}</b></span>
-          <span>Mistakes <b>${data.counts.Mistake || 0}</b></span>
-          <span>Blunders <b>${data.counts.Blunder || 0}</b></span>
-        </div>
-        <div class="rp-phases">Opening ${phasePct(data.phases[1])} · Middlegame ${phasePct(data.phases[2])} · Endgame ${phasePct(data.phases[3])} · ACPL ${acpl(data.acpl)}</div>
-      </div>`;
-    const rows = plies.map((p, i) => `<tr class="review-row" data-i="${i}" tabindex="0" role="button" aria-label="Preview move ${i + 1}: ${escHtml(p.san)}"><td class="review-move">${Math.floor(i / 2) + 1}${p.color === "w" ? "." : "…"} ${escHtml(p.san)}</td><td>${badge(p.verdict)}</td><td class="review-eval">${escHtml(p.evalText)}</td><td class="review-best">${p.best ? "Best move" : "Best: " + escHtml(p.bestSan)}</td></tr>`).join("");
-    let coach = wa > ba + 8 ? `White was sharper (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).` : ba > wa + 8 ? `Black was sharper (${ba.toFixed(0)}% vs ${wa.toFixed(0)}%).` : `Very close game (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).`;
-    const worst = plies.filter((p) => p.verdict === "Blunder" || p.verdict === "Mistake").sort((a, b) => b.lossCp - a.lossCp)[0];
-    if (worst) coach += ` Biggest ${worst.verdict.toLowerCase()}: ${worst.color === "w" ? "White" : "Black"} ${worst.san}.`;
-    const areaPts = `0,0 100,0 ${pts.split(" ").reverse().join(" ")}`;
-    setOverlay(
-      `<div class="review-head"><h2>Game Review</h2><span class="review-sub">${plies.length} moves analysed</span></div>
-       <div class="review-wrap">
-         <div class="review-summary">${summary("White", white, wa, "w")}${summary("Black", black, ba, "b")}</div>
-         <div class="review-coach"><span class="coach-av"><img src="vendor/pieces/wN.svg" alt=""></span><p><strong>Coach:</strong> ${escHtml(coach)}</p></div>
-         <svg class="review-spark" viewBox="0 0 100 76" preserveAspectRatio="none" role="img" aria-label="Evaluation graph"><line class="mid" x1="0" y1="38" x2="100" y2="38"/><polygon class="eval-area" points="${areaPts}"/><polyline class="eval-line" points="${pts}"/></svg>
-         <div class="review-layout">
-           <div class="review-board-wrap" id="review-board-wrap"></div>
-           <div class="review-scroll"><table class="review-table"><thead><tr><th>Move</th><th>Verdict</th><th>Eval</th><th>Best</th></tr></thead><tbody>${rows}</tbody></table></div>
-         </div>
-         <div class="row"><button id="review-close" class="primary">Close</button></div>
-       </div>`,
-      (modal) => {
-        const boardWrap = modal.querySelector("#review-board-wrap");
-        const trs = [...modal.querySelectorAll(".review-row")];
-        const show = (idx) => {
-          const p = plies[idx];
-          if (!p || !boardWrap) return;
-          trs.forEach((tr) => tr.classList.toggle("sel", Number(tr.dataset.i) === idx));
-          boardWrap.innerHTML = reviewBoardHtml(p.fen, p.from, p.to);
-        };
-        trs.forEach((tr) => {
-          const idx = Number(tr.dataset.i);
-          tr.onclick = () => show(idx);
-          tr.onkeydown = (ev) => {
-            if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); show(idx); }
-          };
-        });
-        if (trs.length) show(0);
-        modal.querySelector("#review-close").onclick = closeOverlay;
-      },
-      "modal-review"
-    );
-    setStatus(`Game review complete — White ${wa.toFixed(0)}% · Black ${ba.toFixed(0)}%`, "ok");
+      if (fill) fill.style.width = `${Math.round((i / n) * 100)}%`;
+    });
+    if (!data) return;
+    state.reviewCache = { key, data };
+    showReviewModal(data);
+    setStatus(`Game review complete — White ${data.wa.toFixed(0)}% · Black ${data.ba.toFixed(0)}%`, "ok");
   } catch (err) {
     if (state.reviewRun === runId && gen === state.gen) {
       const p = $("#review-progress");
       if (p) p.textContent = "Review failed: " + err.message;
       setStatus("Game review failed: " + err.message, "err");
     }
+  } finally {
+    if (state.reviewRun === runId) {
+      state.reviewBusy = false;
+      syncReviewButtons();
+    }
+  }
+}
+
+async function autoReviewAfterGame(gen) {
+  if (!state.settings.autoAnalyse || state.reviewBusy) return;
+  const hist = chess.history({ verbose: true });
+  if (!hist.length) return;
+  const key = reviewKey();
+  const runId = ++state.reviewRun;
+  state.reviewBusy = true;
+  syncReviewButtons();
+  const setBox = (status, pct) => {
+    const st = $("#auto-review-status");
+    if (st) st.textContent = status;
+    const fill = $("#auto-review-fill");
+    if (fill && pct != null) fill.style.width = `${pct}%`;
+  };
+  try {
+    const data = await analyseGame(gen, runId, (i, n) => {
+      setBox(`Analysing position ${i + 1} / ${n}…`, Math.round((i / n) * 100));
+    });
+    if (!data) return;
+    state.reviewCache = { key, data };
+    setBox("Analysis complete", 100);
+    const box = $("#auto-review-box");
+    if (box) {
+      box.classList.add("done");
+      const scores = $("#auto-review-scores");
+      if (scores) scores.innerHTML = autoScoreHtml(data);
+    }
+    const btn = $("#ov-review");
+    if (btn) btn.disabled = false;
+  } catch (err) {
+    setBox("Auto analysis failed — tap Game Review to retry");
+    const btn = $("#ov-review");
+    if (btn) btn.disabled = false;
   } finally {
     if (state.reviewRun === runId) {
       state.reviewBusy = false;
@@ -2163,6 +2364,7 @@ function showImport() {
           renderAll();
           setStatus("Position loaded.");
           checkGameOver();
+          if (!state.gameOver) scheduleAutoAnalyse();
         } catch (err) {
           setStatus("Invalid FEN/PGN: " + err.message, "err");
         }
@@ -2189,6 +2391,7 @@ function openSettings() {
        <div class="settings-row"><label for="set-animate">Piece animations</label><input id="set-animate" type="checkbox" ${s.animate ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-rotate">Rotate board each move (pass &amp; play)</label><input id="set-rotate" type="checkbox" ${s.rotateOnMove ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-sound">Move sounds</label><input id="set-sound" type="checkbox" ${state.soundOn ? "checked" : ""}></div>
+       <div class="settings-row"><label for="set-autoanalyse">Auto-analysis <small class="setting-note">live eval + post-game review</small></label><input id="set-autoanalyse" type="checkbox" ${s.autoAnalyse ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-size">Board size <span id="set-size-val">${s.boardSize}px</span></label><input id="set-size" type="range" min="360" max="820" step="10" value="${s.boardSize}"></div>
      </div>
      <div class="row"><button id="set-reset" class="ghost">Reset defaults</button><button id="ov-close" class="primary">Done</button></div>`,
@@ -2215,6 +2418,12 @@ function openSettings() {
         } catch {}
         syncSoundButton();
       });
+      modal.querySelector("#set-autoanalyse").addEventListener("change", (e) => {
+        state.settings.autoAnalyse = e.target.checked;
+        saveSettings();
+        if (!e.target.checked) cancelAutoAnalyse();
+        else scheduleAutoAnalyse(100);
+      });
       const size = modal.querySelector("#set-size");
       const val = modal.querySelector("#set-size-val");
       size.addEventListener("input", () => {
@@ -2224,11 +2433,12 @@ function openSettings() {
         applySettings();
       });
       modal.querySelector("#set-reset").addEventListener("click", () => {
-        state.settings = { showCoords: true, showLegal: true, showLast: true, autoQueen: false, animate: true, boardSize: 640, focusMode: false, rotateOnMove: false };
+        state.settings = { showCoords: true, showLegal: true, showLast: true, autoQueen: false, animate: true, boardSize: 640, focusMode: false, rotateOnMove: false, autoAnalyse: true };
         saveSettings();
         applySettings();
         closeOverlay();
         renderBoard();
+        scheduleAutoAnalyse();
       });
       modal.querySelector("#ov-close").addEventListener("click", closeOverlay);
     }
@@ -2271,6 +2481,7 @@ function openHelp() {
 // ── undo / redo / resign ─────────────────────────────────────────────────
 function undoMove() {
   if (!canUndoMove()) return;
+  state.gen += 1;
   const moves = [];
   const pop = () => {
     const hist = chess.history({ verbose: true });
@@ -2294,11 +2505,13 @@ function undoMove() {
   state.selected = null;
   renderAll();
   setStatus("Move undone.");
+  scheduleAutoAnalyse();
   scheduleTurn();
 }
 function redoMove() {
   if (!state.redo.length || state.busy || state.mode === "battle" || state.mode === "puzzle") return;
   if (state.gameOver) return;
+  state.gen += 1;
   const hc = humanColorFor();
   let steps = hc ? 2 : 1;
   while (state.redo.length && steps > 0) {
@@ -2320,7 +2533,10 @@ function redoMove() {
   resetAnalysis();
   renderAll();
   checkGameOver();
-  if (!state.gameOver) scheduleTurn();
+  if (!state.gameOver) {
+    scheduleAutoAnalyse();
+    scheduleTurn();
+  }
 }
 function resign() {
   if (state.gameOver || state.mode === "battle" || state.mode === "puzzle") return;
@@ -2613,3 +2829,4 @@ updateEngineBadge();
 maybeShowWelcome();
 // Warm up Stockfish in the background so the first bot move/hint is instant.
 ensureEngine();
+scheduleAutoAnalyse(700);

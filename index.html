@@ -271,7 +271,25 @@ textarea.export{width:100%;min-height:190px;font-family:var(--mono);font-size:12
 .result-head p{margin:8px 0 0;color:rgba(255,255,255,.8);font-size:13.5px}
 .result-actions{display:flex;flex-direction:column;gap:10px;padding:18px 24px 24px}
 .result-actions button{width:100%}
+.result-actions button:disabled{opacity:.45}
 .result-actions .ghost{box-shadow:none}
+.auto-review{margin:16px 24px 0;padding:12px 14px;border-radius:8px;background:var(--panel-2);border:1px solid var(--line-soft)}
+.auto-review-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.auto-review-head h3{margin:0;font-size:13px;font-weight:800}
+#auto-review-status{font-size:12px;font-weight:600;color:var(--muted);text-align:right}
+.auto-review.done #auto-review-status{color:var(--brand-light)}
+.auto-review .progress{margin:10px 0 0;height:6px}
+.auto-review.done .progress{display:none}
+.auto-scores{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.auto-scores:not(:empty){margin-top:10px}
+.auto-score{padding:9px 11px;border-radius:6px;background:#2f2d2a;display:flex;flex-direction:column;gap:1px;min-width:0}
+.auto-score.w{border-left:3px solid #f0f0ea}
+.auto-score.b{border-left:3px solid #54514c}
+.auto-score strong{font-size:21px;font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums;color:#fff}
+.auto-score small{font-size:10px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.auto-score .rp-label{opacity:1;color:var(--muted)}
+.auto-score-note{grid-column:1/-1;margin:2px 0 0;font-size:12.5px;line-height:1.45}
+.setting-note{display:block;font-weight:500;font-size:11.5px;color:var(--muted);margin-top:2px}
 /* ── Game Review ──────────────────────────────────────────────────── */
 .review-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:12px}
 .review-head h2{margin:0;font-size:24px}

@@ -20,8 +20,10 @@ is live at https://mark44928.github.io/PlusaChess/. It has Pass & Play, all 21
 bots with their chat and gambit books, Blindfold, Battle mode, 64 puzzles,
 hints, Stockfish analysis, PGN/FEN import/export, themes, and the restored
 **Kilo AI** mode (keyless free models from `ai-gateway.kilo.ai`: pick a free
-model and play against an LLM). Stockfish runs locally as a Web Worker
-(vendored `vendor/stockfish.js` + `vendor/stockfish.wasm`).
+model and play against an LLM). Auto-analysis evaluates each position live in
+the eval bar and runs the full Game Review automatically when a game ends
+(toggle it in Settings). Stockfish runs locally as a Web Worker (vendored
+`vendor/stockfish.js` + `vendor/stockfish.wasm`).
 
 Start it locally with:
 
