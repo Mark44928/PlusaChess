@@ -79,7 +79,7 @@ function loadSettings() {
     showLast: true,
     autoQueen: false,
     animate: true,
-    boardSize: 560,
+    boardSize: 640,
     focusMode: false,
     rotateOnMove: false,
   };
@@ -92,7 +92,7 @@ function loadSettings() {
       showLast: raw.showLast !== false,
       autoQueen: raw.autoQueen === true,
       animate: raw.animate !== false,
-      boardSize: Math.max(360, Math.min(820, Number.isFinite(Number(raw.boardSize)) ? Number(raw.boardSize) : 560)),
+      boardSize: Math.max(360, Math.min(820, Number.isFinite(Number(raw.boardSize)) ? Number(raw.boardSize) : 640)),
       focusMode: raw.focusMode === true,
       rotateOnMove: raw.rotateOnMove === true,
     };
@@ -116,7 +116,8 @@ function applySettings() {
   document.body.classList.toggle("focus-mode", !!s.focusMode);
   const focusBtn = $("#btn-focus");
   if (focusBtn) {
-    focusBtn.textContent = s.focusMode ? "⤢" : "⛶";
+    const use = focusBtn.querySelector("use");
+    if (use) use.setAttribute("href", s.focusMode ? "#i-minimize" : "#i-focus");
     focusBtn.title = s.focusMode ? "Exit focus mode" : "Focus mode (hide side panel)";
     focusBtn.setAttribute("aria-pressed", s.focusMode ? "true" : "false");
   }
@@ -160,7 +161,7 @@ function playSound(kind) {
 function syncSoundButton() {
   const b = $("#btn-sound");
   if (b) {
-    b.textContent = state.soundOn ? "🔊" : "🔇";
+    b.classList.toggle("muted", !state.soundOn);
     b.title = state.soundOn ? "Mute move sounds" : "Enable move sounds";
   }
 }
@@ -699,7 +700,8 @@ function renderArrows() {
   if (!svg) return;
   const colors = { yellow: "#f6f669", red: "#ef4444", blue: "#3b82f6", green: "#22c55e" };
   let out = "";
-  for (const a of state.arrows) {
+  const arrows = state.hint ? [...state.arrows, { ...state.hint, color: "green" }] : state.arrows;
+  for (const a of arrows) {
     const p1 = boardPoint(a.from);
     const p2 = boardPoint(a.to);
     if (!p1 || !p2) continue;
@@ -731,6 +733,8 @@ function renderBoard() {
   const board = $("#board");
   const hidePieces = state.mode === "blind" && !state.gameOver;
   $("#board-wrap").classList.toggle("hidden-mode", hidePieces);
+  const evalbar = $("#evalbar");
+  if (evalbar) evalbar.classList.toggle("flipped", state.orientation === "b");
   // legal targets from selected piece
   let targets = [];
   if (state.selected) {
@@ -835,8 +839,9 @@ function updatePlayerBars() {
     const bar = $(top ? "#player-top" : "#player-bottom");
     const label = sideLabel(color);
     const [who, ...rest] = label.split(" · ");
-    bar.querySelector(".who").textContent = (top ? "▲ " : "▼ ") + who;
-    bar.querySelector(".meta").textContent = rest.join(" · ") + (state.gameOver ? "" : chess.turn() === color ? " · to move" : "");
+    bar.querySelector(".who").textContent = who;
+    const meta = [rest.join(" · "), state.gameOver ? "" : chess.turn() === color ? "to move" : ""].filter(Boolean).join(" · ");
+    bar.querySelector(".meta").textContent = meta;
     bar.classList.toggle("active", !state.gameOver && chess.turn() === color);
     const cap = top ? $("#captured-top") : $("#captured-bottom");
     const diff = values[color] - values[color === "w" ? "b" : "w"];
@@ -889,12 +894,19 @@ function renderMoves() {
 
 function renderStatus() {
   const turn = chess.turn() === "w" ? "White" : "Black";
-  $("#mode-pill").textContent =
+  const modeName =
     state.mode === "pvp" ? "Pass & Play" :
     state.mode === "bot" ? "VS Bot" :
     state.mode === "blind" ? "Blindfold" :
     state.mode === "battle" ? "Battle" :
-    state.mode === "kilo" ? "Kilo AI" : "Puzzle";
+    state.mode === "kilo" ? "Kilo AI" : "Puzzles";
+  $("#mode-pill").textContent = modeName;
+  const pageTitle = $("#page-title");
+  if (pageTitle) pageTitle.textContent = state.mode === "puzzle" || state.mode === "blind" ? "Train" : "Play";
+  const pageSub = $("#page-sub");
+  if (pageSub) pageSub.textContent = modeName;
+  const panelTitle = $("#panel-title");
+  if (panelTitle) panelTitle.textContent = modeName === "Pass & Play" ? "Game" : modeName;
   $("#turn-pill").textContent = state.gameOver ? "Game over" : `${turn} to move`;
   const botText = botNameFor(state.mode);
   $("#bot-pill").textContent = botText;
@@ -994,9 +1006,10 @@ function renderAll() {
   updateEngineBadge();
 }
 
-function setOverlay(html, onMount) {
+function setOverlay(html, onMount, cls) {
   const ov = $("#overlay");
   const modal = $("#modal");
+  modal.className = cls ? `modal ${cls}` : "modal";
   modal.innerHTML = html;
   ov.classList.add("show");
   if (onMount) onMount(modal);
@@ -1056,7 +1069,7 @@ function finishGame(title, detail) {
 function resetAnalysis(msg = "Press Analyse or Hint to call Stockfish.") {
   state.hint = null;
   state.evalScore = null;
-  $("#eval-fill").style.width = "50%";
+  $("#eval-fill").style.height = "50%";
   const label = $("#eval-label");
   if (label) label.textContent = "0.00";
   $("#engine-line").textContent = msg;
@@ -1775,7 +1788,7 @@ async function runAnalyse() {
       onEval: (score) => {
         if (gen !== state.gen || chess.fen() !== fen) return;
         const live = evalReading(score, turnSide);
-        $("#eval-fill").style.width = `${live.pct}%`;
+        $("#eval-fill").style.height = `${live.pct}%`;
         const liveLabel = $("#eval-label");
         if (liveLabel) liveLabel.textContent = live.text;
         const lean = live.pct > 50 ? "White better" : live.pct < 50 ? "Black better" : "level";
@@ -1792,7 +1805,7 @@ async function runAnalyse() {
       if (legal) san = legal.san;
     }
     $("#engine-line").textContent = `Eval: ${reading.text} (${side} to move)\nBest move: ${san}`;
-    $("#eval-fill").style.width = `${reading.pct}%`;
+    $("#eval-fill").style.height = `${reading.pct}%`;
     const finalLabel = $("#eval-label");
     if (finalLabel) finalLabel.textContent = reading.text.replace(/^\+/, "+");
     if (!state.gameOver) setStatus("Analysis complete.", "ok");
@@ -1901,9 +1914,9 @@ async function runGameReview() {
       fens.push(tmp.fen());
     }
     setOverlay(
-      `<h2>🧠 Game Review</h2><p class="review-progress" id="review-progress">Starting Stockfish…</p>
-       <div class="review-bar" style="height:6px;background:var(--panel2);border-radius:999px;overflow:hidden"><i id="review-fill" style="display:block;height:100%;width:0%;background:linear-gradient(90deg,var(--accent2),var(--accent));transition:width .15s"></i></div>
-       <div class="row" style="margin-top:.8rem"><button id="review-cancel">Cancel</button></div>`,
+      `<h2>Game Review</h2><p class="review-progress" id="review-progress">Starting Stockfish…</p>
+       <div class="progress"><i id="review-fill"></i></div>
+       <div class="row"><button id="review-cancel" class="secondary">Cancel</button></div>`,
       (modal) => { modal.querySelector("#review-cancel").onclick = () => { state.reviewRun += 1; state.reviewBusy = false; syncReviewButtons(); closeOverlay(); }; }
     );
     const ok = await ensureEngine();
@@ -1962,22 +1975,39 @@ async function runGameReview() {
     const wa = avg(white.acc), ba = avg(black.acc);
     const cpSeries = evals.map((sc, i) => Math.max(-10, Math.min(10, reviewEval(fens[i], sc).cp / 100)));
     const pts = cpSeries.map((v, i) => `${Math.round((i / Math.max(1, cpSeries.length - 1)) * 100)},${Math.round(38 - (v / 10) * 34)}`).join(" ");
-    const badge = (v) => `<span class="review-badge ${v.toLowerCase()}">${v}</span>`;
-    const phasePct = (arr) => arr.length ? `${Math.round(avg(arr))}%` : "-";
+    const badgeGlyph = { Best: "★", Excellent: "!", Good: "✓", Inaccuracy: "?", Mistake: "?!", Blunder: "??" };
+    const badge = (v) => `<span class="review-badge ${v.toLowerCase()}"><i>${badgeGlyph[v] || "•"}</i>${v}</span>`;
+    const phasePct = (arr) => arr.length ? `${Math.round(avg(arr))}%` : "–";
     const acpl = (arr) => arr.length ? Math.round(avg(arr)) : 0;
-    const summary = (name, data, acc) => `<div class="review-player"><strong>${name}</strong><span class="acc">${acc.toFixed(1)}% accuracy</span><span> · ACPL ${acpl(data.acpl)} · O ${phasePct(data.phases[1])} M ${phasePct(data.phases[2])} E ${phasePct(data.phases[3])}</span><span> · Best ${data.counts.Best || 0} · Inaccuracies ${data.counts.Inaccuracy || 0} · Mistakes ${data.counts.Mistake || 0} · Blunders ${data.counts.Blunder || 0}</span></div>`;
-    const rows = plies.map((p, i) => `<tr class="review-row" data-i="${i}" tabindex="0" role="button" aria-label="Preview move ${i + 1}: ${escHtml(p.san)}"><td class="review-move">${p.best ? "★" : ""} ${escHtml(p.san)}</td><td>${badge(p.verdict)}</td><td class="review-eval">${escHtml(p.evalText)}</td><td>${p.best ? "Best move" : "Best: " + escHtml(p.bestSan)}</td></tr>`).join("");
+    const summary = (name, data, acc, color) => `<div class="review-player ${color}">
+        <div class="rp-head">
+          <span class="rp-avatar"><img src="vendor/pieces/${color}K.svg" alt=""></span>
+          <span><span class="rp-label">${name}</span><strong>${color === "w" ? "White" : "Black"}</strong></span>
+          <span class="acc">${acc.toFixed(1)}%</span>
+        </div>
+        <div class="rp-stats">
+          <span>Best <b>${data.counts.Best || 0}</b></span>
+          <span>Excellent <b>${data.counts.Excellent || 0}</b></span>
+          <span>Good <b>${data.counts.Good || 0}</b></span>
+          <span>Inaccuracies <b>${data.counts.Inaccuracy || 0}</b></span>
+          <span>Mistakes <b>${data.counts.Mistake || 0}</b></span>
+          <span>Blunders <b>${data.counts.Blunder || 0}</b></span>
+        </div>
+        <div class="rp-phases">Opening ${phasePct(data.phases[1])} · Middlegame ${phasePct(data.phases[2])} · Endgame ${phasePct(data.phases[3])} · ACPL ${acpl(data.acpl)}</div>
+      </div>`;
+    const rows = plies.map((p, i) => `<tr class="review-row" data-i="${i}" tabindex="0" role="button" aria-label="Preview move ${i + 1}: ${escHtml(p.san)}"><td class="review-move">${Math.floor(i / 2) + 1}${p.color === "w" ? "." : "…"} ${escHtml(p.san)}</td><td>${badge(p.verdict)}</td><td class="review-eval">${escHtml(p.evalText)}</td><td class="review-best">${p.best ? "Best move" : "Best: " + escHtml(p.bestSan)}</td></tr>`).join("");
     let coach = wa > ba + 8 ? `White was sharper (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).` : ba > wa + 8 ? `Black was sharper (${ba.toFixed(0)}% vs ${wa.toFixed(0)}%).` : `Very close game (${wa.toFixed(0)}% vs ${ba.toFixed(0)}%).`;
     const worst = plies.filter((p) => p.verdict === "Blunder" || p.verdict === "Mistake").sort((a, b) => b.lossCp - a.lossCp)[0];
     if (worst) coach += ` Biggest ${worst.verdict.toLowerCase()}: ${worst.color === "w" ? "White" : "Black"} ${worst.san}.`;
+    const areaPts = `0,0 100,0 ${pts.split(" ").reverse().join(" ")}`;
     setOverlay(
-      `<h2>🧠 Game Review</h2>
+      `<div class="review-head"><h2>Game Review</h2><span class="review-sub">${plies.length} moves analysed</span></div>
        <div class="review-wrap">
-         <div class="review-summary">${summary("White", white, wa)}${summary("Black", black, ba)}</div>
-         <p class="hint-line" style="margin:0">${escHtml(coach)} · ${plies.length} moves reviewed</p>
-         <svg class="review-spark" viewBox="0 0 100 76" preserveAspectRatio="none" aria-label="Evaluation graph"><line x1="0" y1="38" x2="100" y2="38" stroke="#3b4f6b" stroke-width=".5"/><polyline points="${pts}" fill="none" stroke="var(--accent2)" stroke-width="1.6" stroke-linejoin="round"/></svg>
+         <div class="review-summary">${summary("White", white, wa, "w")}${summary("Black", black, ba, "b")}</div>
+         <div class="review-coach"><span class="coach-av"><img src="vendor/pieces/wN.svg" alt=""></span><p><strong>Coach:</strong> ${escHtml(coach)}</p></div>
+         <svg class="review-spark" viewBox="0 0 100 76" preserveAspectRatio="none" role="img" aria-label="Evaluation graph"><line class="mid" x1="0" y1="38" x2="100" y2="38"/><polygon class="eval-area" points="${areaPts}"/><polyline class="eval-line" points="${pts}"/></svg>
          <div class="review-layout">
-           <div id="review-board-wrap"></div>
+           <div class="review-board-wrap" id="review-board-wrap"></div>
            <div class="review-scroll"><table class="review-table"><thead><tr><th>Move</th><th>Verdict</th><th>Eval</th><th>Best</th></tr></thead><tbody>${rows}</tbody></table></div>
          </div>
          <div class="row"><button id="review-close" class="primary">Close</button></div>
@@ -2000,7 +2030,8 @@ async function runGameReview() {
         });
         if (trs.length) show(0);
         modal.querySelector("#review-close").onclick = closeOverlay;
-      }
+      },
+      "modal-review"
     );
     setStatus(`Game review complete — White ${wa.toFixed(0)}% · Black ${ba.toFixed(0)}%`, "ok");
   } catch (err) {
@@ -2193,7 +2224,7 @@ function openSettings() {
         applySettings();
       });
       modal.querySelector("#set-reset").addEventListener("click", () => {
-        state.settings = { showCoords: true, showLegal: true, showLast: true, autoQueen: false, animate: true, boardSize: 560, focusMode: false, rotateOnMove: false };
+        state.settings = { showCoords: true, showLegal: true, showLast: true, autoQueen: false, animate: true, boardSize: 640, focusMode: false, rotateOnMove: false };
         saveSettings();
         applySettings();
         closeOverlay();
@@ -2220,9 +2251,9 @@ function openHelp() {
   setOverlay(
     `<h2>How to play</h2>
      <ol class="help-steps">
-       <li><strong>Pick a mode</strong> from the tabs at the top: Pass &amp; Play, VS Bot, Blindfold, Battle, Puzzles or Kilo AI.</li>
+       <li><strong>Pick a mode</strong> from the left menu: Pass &amp; Play, VS Bot, Battle, Kilo AI, Puzzles or Blindfold.</li>
        <li><strong>Move a piece:</strong> tap or click it, then tap a highlighted square. You can drag pieces too.</li>
-       <li><strong>Use the buttons under the board:</strong> New, Flip, Undo, Redo, Hint, Analyse and Resign. On phones these are in the bottom bar.</li>
+       <li><strong>Use the game buttons:</strong> New, Flip, Undo, Redo, Hint, Analyse, Review and Resign — in the right panel on desktop and the bottom bar on phones.</li>
        <li><strong>Type a move</strong> in the move box if you prefer: <code>e2e4</code> or <code>Nf3</code>, then press Play.</li>
      </ol>
      <h2 style="margin-top:1rem">${touch ? "Touch controls" : "Keyboard & mouse"}</h2>
@@ -2328,9 +2359,45 @@ function populateSelectors() {
 }
 
 function wireEvents() {
+  const closeNav = () => {
+    document.body.classList.remove("nav-open");
+    const menu = $("#btn-menu");
+    if (menu) {
+      menu.setAttribute("aria-expanded", "false");
+      menu.setAttribute("aria-label", "Open menu");
+    }
+  };
   $$("#modes button").forEach((b) =>
-    b.addEventListener("click", () => setMode(b.dataset.mode))
+    b.addEventListener("click", () => {
+      setMode(b.dataset.mode);
+      closeNav();
+    })
   );
+  $("#btn-menu").addEventListener("click", () => {
+    const open = document.body.classList.toggle("nav-open");
+    $("#btn-menu").setAttribute("aria-expanded", open ? "true" : "false");
+    $("#btn-menu").setAttribute("aria-label", open ? "Close menu" : "Open menu");
+  });
+  $("#nav-backdrop").addEventListener("click", closeNav);
+  $$(".nav-rail [data-proxy]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      closeNav();
+      const target = $(btn.dataset.proxy);
+      if (target) target.click();
+    })
+  );
+  $("#btn-nav-analyse").addEventListener("click", () => {
+    closeNav();
+    $("#btn-analyse").click();
+  });
+  $("#btn-nav-review").addEventListener("click", () => {
+    closeNav();
+    $("#btn-review2").click();
+  });
+  $("#btn-nav-import").addEventListener("click", () => {
+    closeNav();
+    $("#btn-import").click();
+  });
   $("#btn-sound").addEventListener("click", () => {
     state.soundOn = !state.soundOn;
     try {
@@ -2467,7 +2534,9 @@ function wireEvents() {
     if (tag === "input" || tag === "textarea" || tag === "select") return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "Escape") {
-      if (state.arrows.length || state.highlights.size) {
+      if (document.body.classList.contains("nav-open")) {
+        closeNav();
+      } else if (state.arrows.length || state.highlights.size) {
         clearAnnotations();
         renderBoard();
       }
@@ -2517,10 +2586,10 @@ function maybeShowWelcome() {
     `<h2>Welcome to PlusaChess</h2>
      <p class="hint-line" style="margin-top:0">Pick a mode, then tap a piece and a highlighted square to move.</p>
      <div class="welcome-grid">
-       <button class="mode-card" data-mode-start="pvp"><strong>🎮 Pass &amp; Play</strong><span>Two players, one screen</span></button>
-       <button class="mode-card" data-mode-start="bot"><strong>🤖 VS Bot</strong><span>Play Stockfish</span></button>
-       <button class="mode-card" data-mode-start="puzzle"><strong>🧩 Puzzles</strong><span>Solve tactical positions</span></button>
-       <button class="mode-card" data-mode-start="blind"><strong>🕶 Blindfold</strong><span>Type your moves</span></button>
+       <button class="mode-card primary" data-mode-start="pvp"><svg class="ic"><use href="#i-users"/></svg><strong>Pass &amp; Play</strong><span>Two players, one screen</span></button>
+       <button class="mode-card" data-mode-start="bot"><svg class="ic"><use href="#i-cpu"/></svg><strong>VS Bot</strong><span>Play Stockfish</span></button>
+       <button class="mode-card" data-mode-start="puzzle"><svg class="ic"><use href="#i-puzzle"/></svg><strong>Puzzles</strong><span>Solve tactical positions</span></button>
+       <button class="mode-card" data-mode-start="blind"><svg class="ic"><use href="#i-eye-off"/></svg><strong>Blindfold</strong><span>Type your moves</span></button>
      </div>
      <div class="row" style="margin-top:.8rem"><button id="ov-close" class="primary">Let's play</button></div>`,
     (modal) => {
