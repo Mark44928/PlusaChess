@@ -21,6 +21,7 @@
 
 #include "analysis.h"
 #include "bots.h"
+#include "challenges.h"
 #include "puzzles.h"
 #include "chess.h"
 #include "llm.h"
@@ -143,6 +144,7 @@ const char* const kHelpText =
     "\n"
     "Game\n"
     "  A analyse (a on game over)   H hint (Stockfish suggestion)\n"
+    "  C coach on/off (live Stockfish move feedback in Play/Bot)\n"
     "  u/U undo/redo   l FEN   p/F PGN/FEN (c copies)   r restart\n"
     "  s resign (menu: s = Settings)   v flip   t theme\n"
     "  m menu (game over)   q quit (asks mid-game)   ? or F1 this help\n"
@@ -157,7 +159,7 @@ const char* const kHelpText =
     "  Red king in check    last move / capture tints follow the theme\n";
 
 const char* const kMenuMsg =
-    "Select mode: [1] Person [2] Bot [3] Blindfold [4] Battle [5] Puzzles";
+    "Select: [1] Person [2] Bot [3] Blindfold [4] Battle [5] Puzzles [6] Learn";
 
 // Randomized menu tips (kMenuMsg's second footer line).
 const char* const kTips[] = {
@@ -177,8 +179,10 @@ const char* const kTips[] = {
     "Menu s: c switches playing White or Black vs the bot.",
     "[4] Battle: pick two opponents and watch them play.",
     "[5] Puzzles: 64 tactics, mates and endgames, Easy/Medium/Hard.",
+    "[6] Learn: 18 guided challenges across Basics, Tactics, Endgames.",
+    "Press C for live Coach feedback on your moves.",
 };
-constexpr int kTipCount = 16;
+constexpr int kTipCount = 18;
 
 // Board themes: square pair plus the two highlight colors that must never
 // match the squares (cursor white and check red are universal).
@@ -283,6 +287,29 @@ void saveSolvedMask(unsigned long long v) {
         std::fclose(f);
     }
 }
+unsigned long long loadLearnMask() {
+    const std::string p = settingPath("learn.txt");
+    if (p.empty()) return 0;
+    FILE* f = std::fopen(p.c_str(), "r");
+    if (!f) return 0;
+    unsigned long long v = 0;
+    if (std::fscanf(f, "%llu", &v) != 1) v = 0;
+    std::fclose(f);
+    return v;
+}
+void saveLearnMask(unsigned long long v) {
+    const std::string p = settingPath("learn.txt");
+    if (p.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
+    if (ec) return;
+    if (FILE* f = std::fopen(p.c_str(), "w")) {
+        std::fprintf(f, "%llu\n", v);
+        std::fclose(f);
+    }
+}
+int loadCoach() { return loadSettingInt("coach.txt", 0, 2); }
+void saveCoach(int v) { saveSettingInt("coach.txt", v); }
 
 // ── Bot persona helpers ──────────────────────────────────────────────────
 // SAN comparison ignores check/mate marks so book lines stay stable.
@@ -392,6 +419,8 @@ int main(int argc, char** argv) {
                 << "[3] blindfold (board hidden, type moves; same bot roster)\n"
                 << "[4] battle - pick two opponents (bot / Stockfish) and watch\n"
                 << "[5] puzzles - 64 tactics, mates and endgames\n"
+                << "[6] learn - 18 guided challenges (Basics, Tactics, Endgames)\n"
+                << "  C coach on/off - live Stockfish move feedback\n"
                 << "\n"
                 << "In game:\n"
                 << "  Arrows + Enter    the easy way: select a piece, move to a marked square\n"
@@ -430,8 +459,8 @@ int main(int argc, char** argv) {
     // mouse behavior (text selection) and no click events ever arrive.
     screen.TrackMouse(false);
 
-    enum class Mode { PassAndPlay, VsAI, Battle, Puzzle };
-    enum class Overlay { None, Help, Pgn, Fen, LoadFen, BotPick, Analysis, Settings, BattlePick, PuzzlePick };
+    enum class Mode { PassAndPlay, VsAI, Battle, Puzzle, Learn };
+    enum class Overlay { None, Help, Pgn, Fen, LoadFen, BotPick, Analysis, Settings, BattlePick, PuzzlePick, LearnPick };
     Mode mode = Mode::PassAndPlay;
     Overlay overlay = Overlay::None;
     std::string fenBuf;  // FEN being typed/pasted in the Load-FEN overlay
@@ -460,6 +489,18 @@ int main(int argc, char** argv) {
     bool puzzlePlayback = false;
     bool pendingPuzzle = false;
     unsigned long long puzzleSolved = loadSolvedMask();
+    // Learn Challenges: guided course with progressive hints + explanation.
+    int learnIdx = 0;
+    int learnSel = 0;
+    int learnScroll = 0;
+    int learnStep = 0;
+    int learnHintsShown = 0;
+    bool learnPlayback = false;
+    bool pendingLearn = false;
+    unsigned long long learnSolved = loadLearnMask();
+    // Coach: live Stockfish verdict after each human move (persisted).
+    bool coachOn = loadCoach() != 0;
+    std::string coachMsg;
     std::string statusMsg = kMenuMsg;
     std::string inputBuf;
     bool showMenu = true;
@@ -519,6 +560,28 @@ int main(int argc, char** argv) {
         std::string coach;  // analysis engine summary line (deterministic)
     };
     auto ai = std::make_shared<AIState>();
+    // Coach worker: its own engine/thread so move feedback never blocks or
+    // races the game-analysis / bot workers. One request in flight; if a
+    // move arrives meanwhile the latest is queued and run when the worker
+    // frees up.
+    struct CoachState {
+        std::mutex mtx;
+        bool loopOpen = true;
+        std::atomic<bool> busy{false};
+        bool done = false;
+        int seq = 0;
+        std::string postFen;
+        std::string verdict;  // e.g. "Mistake"
+        std::string line;     // display text
+    };
+    auto coach = std::make_shared<CoachState>();
+    struct CoachJob {
+        bool pending = false;
+        std::string preFen, postFen, playedUci, playedSan;
+        bool moverWhite = true;
+    };
+    auto coachJob = std::make_shared<CoachJob>();
+    std::function<void()> launchCoach;
     int spinFrame = 0;       // heartbeat frame for the busy spinner
     bool pendingAi = false;  // VsAI think deferred one frame so its status renders
     bool pendingHint = false;  // hint search deferred one frame (key H)
@@ -527,11 +590,11 @@ int main(int argc, char** argv) {
     // spinner animates instead of the status line sitting still. Exits itself
     // when the flag clears or the loop closes (loopOpen protocol).
     auto startHeartbeat = [&]() {
-        std::thread([ai, screenPtr = &screen] {
+        std::thread([ai, coach, screenPtr = &screen] {
             while (true) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(300));
                 std::lock_guard<std::mutex> lk(ai->mtx);
-                if (!ai->loopOpen || !ai->busy.load()) return;
+                if (!ai->loopOpen || (!ai->busy.load() && !coach->busy.load())) return;
                 screenPtr->PostEvent(Event::Custom);
             }
         }).detach();
@@ -695,6 +758,106 @@ int main(int argc, char** argv) {
         }).detach();
     };
 
+    // Live Coach: one Stockfish review of the position before and after a
+    // played move (own engine instance, never blocks the game or bot). The
+    // result lands via Event::Custom and shows a verdict line in the footer.
+    launchCoach = [&]() {
+        if (!coachJob->pending) return;
+        CoachJob job = *coachJob;
+        coachJob->pending = false;
+        int seq;
+        {
+            std::lock_guard<std::mutex> lk(coach->mtx);
+            seq = ++coach->seq;
+        }
+        coach->busy = true;
+        startHeartbeat();
+        coachMsg = "Coach is reviewing the move...";
+        std::thread([coach, screenPtr = &screen, stockfishExe, job, seq] {
+            std::string verdict, line;
+            Stockfish ceng;
+            if (stockfishExe.empty() || !ceng.start(stockfishExe)) {
+                line = "Coach unavailable - Stockfish not found.";
+            } else {
+                ceng.setOption("UCI_LimitStrength", "false");
+                ceng.setOption("Skill Level", "20");
+                ceng.setOption("Threads", "1");
+                ceng.setOption("Hash", "16");
+                AnalyseResult before, after;
+                if (!ceng.analyse(job.preFen, kAnalysisDepth, 700, before) ||
+                    !ceng.analyse(job.postFen, kAnalysisDepth, 700, after)) {
+                    line = "Coach analysis failed.";
+                } else {
+                    analysis::Eval evB, evA;
+                    evB.cp = before.cp;
+                    evB.mate = before.mate;
+                    evB.isMate = before.isMate;
+                    evB.stmIsWhite = job.moverWhite;
+                    evA.cp = after.cp;
+                    evA.mate = after.mate;
+                    evA.isMate = after.isMate;
+                    evA.stmIsWhite = !job.moverWhite;
+                    const double epLoss =
+                        analysis::expectedPoints(evB, job.moverWhite) -
+                        analysis::expectedPoints(evA, job.moverWhite);
+                    const bool playedBest =
+                        !before.bestmove.empty() && before.bestmove == job.playedUci;
+                    const auto v = analysis::classifyMove(playedBest, epLoss, evB, evA);
+                    verdict = analysis::verdictName(v);
+                    std::string bestSan;
+                    if (!playedBest) {
+                        ChessBoard lb;
+                        Move bm{{-1, -1}, {-1, -1}};
+                        if (lb.setFen(job.preFen) &&
+                            matchUciMove(before.bestmove, lb.legalMoves(), bm))
+                            bestSan = lb.moveToSan(bm);
+                    }
+                    const char* tip = "";
+                    switch (v) {
+                        case analysis::Verdict::Best:
+                            tip = "top move, exactly what Stockfish wanted."; break;
+                        case analysis::Verdict::Excellent:
+                            tip = "nearly perfect, keeps your advantage."; break;
+                        case analysis::Verdict::Good:
+                            tip = "solid, though there was something sharper."; break;
+                        case analysis::Verdict::Inaccuracy:
+                            tip = "slightly loose - check the best move."; break;
+                        case analysis::Verdict::Mistake:
+                            tip = "gives away ground - check checks, captures, threats."; break;
+                        case analysis::Verdict::Blunder:
+                            tip = "big swing - slow down and look for forcing replies."; break;
+                    }
+                    line = std::string(analysis::verdictGlyph(v)) + " " + verdict +
+                           " " + job.playedSan + " - " + tip;
+                    if (!bestSan.empty() && bestSan != job.playedSan)
+                        line += " (best " + bestSan + ")";
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lk(coach->mtx);
+                if (coach->loopOpen && coach->seq == seq) {
+                    coach->done = true;
+                    coach->postFen = job.postFen;
+                    coach->verdict = verdict;
+                    coach->line = line;
+                }
+                coach->busy = false;
+                if (coach->loopOpen) screenPtr->PostEvent(Event::Custom);
+            }
+        }).detach();
+    };
+    auto queueCoach = [&](const std::string& preFen, const std::string& postFen,
+                          const std::string& uci, const std::string& san,
+                          bool moverWhite) {
+        coachJob->preFen = preFen;
+        coachJob->postFen = postFen;
+        coachJob->playedUci = uci;
+        coachJob->playedSan = san;
+        coachJob->moverWhite = moverWhite;
+        coachJob->pending = true;
+        if (!coach->busy.load()) launchCoach();
+    };
+
     // Analysis gating, shared by the 'A' key (any time) and the 'a' alias
     // (game over only, where no move can be typed).
     auto tryAnalyse = [&]() {
@@ -763,6 +926,12 @@ int main(int argc, char** argv) {
         overlay = Overlay::None;
         copyHint.clear();
         botChat.clear();
+        coachMsg.clear();
+        coachJob->pending = false;
+        {
+            std::lock_guard<std::mutex> lk(coach->mtx);
+            coach->seq++;
+        }
         recordPosition();
         history.push_back(snapshotNow());
     };
@@ -938,6 +1107,35 @@ int main(int argc, char** argv) {
         moveError = false;
     };
 
+    auto startLearn = [&](int idx) {
+        learnIdx = ((idx % kChallengeCount) + kChallengeCount) % kChallengeCount;
+        const Challenge& c = challengeAt(learnIdx);
+        resetGameState();
+        mode = Mode::Learn;
+        blind = false;
+        showMenu = false;
+        learnStep = 0;
+        learnHintsShown = 0;
+        learnPlayback = false;
+        pendingLearn = false;
+        ai->busy = false;
+        board.setFen(c.fen);
+        humanSide = board.sideToMove();
+        boardFlipped = humanSide == Side::Black;
+        cursor = humanSide == Side::Black ? Square{1, 4} : Square{6, 4};
+        recordPosition();
+        history.clear();
+        history.push_back(snapshotNow());
+        histPos = 0;
+        gameOver = false;
+        resultStr.clear();
+        resultTag = "*";
+        statusMsg = "Learn #" + std::to_string(learnIdx + 1) + " (" + c.track +
+                    "): " + c.title + " - " + c.goal + " " +
+                    sideName(board.sideToMove()) + " to move. [H]int [r]etry [p]ick [m]enu";
+        moveError = false;
+    };
+
     // After a move, detect automatic draws (dead position, 50-move, repetition).
     // Returns true and sets resultStr if the game is drawn.
     auto checkDraw = [&]() -> bool {
@@ -999,6 +1197,8 @@ int main(int argc, char** argv) {
 
     // Apply a move (already known legal) and update history + status.
     auto commitMove = [&](const Move& m) {
+        const std::string preFen = board.fullFen();
+        const bool moverWhite = board.sideToMove() == Side::White;
         if (mode == Mode::Puzzle && !puzzlePlayback) {
             const Puzzle& p = puzzleAt(puzzleIdx);
             if (puzzleStep < 0 || puzzleStep >= p.moves) return;
@@ -1014,7 +1214,23 @@ int main(int argc, char** argv) {
                 return;
             }
         }
+        if (mode == Mode::Learn && !learnPlayback) {
+            const Challenge& c = challengeAt(learnIdx);
+            if (learnStep < 0 || learnStep >= challengeSolutionLen(c)) return;
+            Move want{{-1, -1}, {-1, -1}};
+            if (!matchUciMove(c.solution[learnStep], board.legalMoves(), want) ||
+                m.from != want.from || m.to != want.to || m.promotion != want.promotion) {
+                statusMsg = "Not the move - try again. ([H]int, [r]etry, [p]ick, [m]enu)";
+                moveError = true;
+                inputBuf.clear();
+                selected = {-1, -1};
+                legalTargets.clear();
+                awaitingPromotion = false;
+                return;
+            }
+        }
         std::string san = board.moveToSan(m);
+        const std::string playedUci = analysis::uciString(m);
         board.makeMove(m);
         recordPosition();
         sans.push_back(san);
@@ -1030,6 +1246,15 @@ int main(int argc, char** argv) {
         if (histPos + 1 < history.size()) history.resize(histPos + 1);
         history.push_back(snapshotNow());
         histPos = history.size() - 1;
+        // Coach: review human moves live in regular games (not blindfold,
+        // puzzle, learn or battle). Vs the bot only the human's own moves.
+        const bool coachThisMove =
+            coachOn && !gameOver &&
+            (mode == Mode::PassAndPlay ||
+             (mode == Mode::VsAI && !blind &&
+              moverWhite == (humanSide == Side::White)));
+        if (coachThisMove)
+            queueCoach(preFen, board.fullFen(), playedUci, san, moverWhite);
         if (mode == Mode::Puzzle) {
             const Puzzle& p = puzzleAt(puzzleIdx);
             if (puzzlePlayback) {
@@ -1066,6 +1291,43 @@ int main(int argc, char** argv) {
                 screen.PostEvent(Event::Custom);
             }
         }
+        if (mode == Mode::Learn) {
+            const Challenge& c = challengeAt(learnIdx);
+            const int total = challengeSolutionLen(c);
+            if (learnPlayback) {
+                learnPlayback = false;
+                ++learnStep;
+                if (learnStep >= total) {
+                    gameOver = true;
+                    resultStr = "Learn #" + std::to_string(learnIdx + 1) +
+                                " solved: " + c.title;
+                    statusMsg = c.explain;
+                    resultTag = "*";
+                    learnSolved |= (1ULL << learnIdx);
+                    saveLearnMask(learnSolved);
+                    return;
+                }
+                statusMsg = "Correct! Your move - " + std::string(c.goal);
+                moveError = false;
+            } else {
+                ++learnStep;
+                if (learnStep >= total) {
+                    gameOver = true;
+                    resultStr = "Learn #" + std::to_string(learnIdx + 1) +
+                                " solved: " + c.title;
+                    statusMsg = c.explain;
+                    resultTag = "*";
+                    learnSolved |= (1ULL << learnIdx);
+                    saveLearnMask(learnSolved);
+                    return;
+                }
+                pendingLearn = true;
+                ai->busy = true;
+                statusMsg = "Correct! Opponent replies...";
+                moveError = false;
+                screen.PostEvent(Event::Custom);
+            }
+        }
     };
 
     auto runPuzzleReply = [&]() {
@@ -1079,6 +1341,20 @@ int main(int argc, char** argv) {
             return;
         }
         puzzlePlayback = true;
+        commitMove(m);
+    };
+
+    auto runLearnReply = [&]() {
+        if (mode != Mode::Learn || gameOver) return;
+        const Challenge& c = challengeAt(learnIdx);
+        if (learnStep < 0 || learnStep >= challengeSolutionLen(c)) return;
+        Move m{{-1, -1}, {-1, -1}};
+        if (!matchUciMove(c.solution[learnStep], board.legalMoves(), m)) {
+            statusMsg = "Learn reply unavailable.";
+            moveError = true;
+            return;
+        }
+        learnPlayback = true;
         commitMove(m);
     };
 
@@ -1305,9 +1581,13 @@ int main(int argc, char** argv) {
         if (mode == Mode::Battle) return false;
         if (mode == Mode::Puzzle)
             return board.sideToMove() == Side::White && !ai->busy;
+        if (mode == Mode::Learn)
+            return !ai->busy.load() && !gameOver && (learnStep % 2 == 0);
         return true;
     };
     auto aiWaitMsg = [&]() -> std::string {
+        if (mode == Mode::Puzzle || mode == Mode::Learn)
+            return std::string("Wait - opponent replies.");
         std::string who = (mode == Mode::VsAI)
                               ? botAt(botIdx).name
                               : battleLabel(battleOpp());
@@ -1591,6 +1871,8 @@ int main(int argc, char** argv) {
                                   "  Play on Person"));
             slines.push_back(text("  [c]  Play as      " + pad(sideName(humanSide), 8) +
                                   "  vs the bot / Blindfold"));
+            slines.push_back(text("  [C]  Coach        " + pad(coachOn ? "on" : "off", 8) +
+                                  "  live Stockfish move feedback"));
             slines.push_back(separator());
             slines.push_back(text("  [Esc] or any other key closes") | dim);
             // Fixed width leaves one cell of padding inside the border on the
@@ -1705,6 +1987,39 @@ int main(int argc, char** argv) {
             }
             lines.push_back(separator());
             lines.push_back(text("j/k or Up/Down move, PgUp/PgDn page, Enter play, Esc back") | dim);
+            body = vbox(std::move(lines));
+        } else if (overlay == Overlay::LearnPick) {
+            Elements lines;
+            constexpr int kVisible = 15;
+            int solvedCount = 0;
+            for (int i = 0; i < kChallengeCount; ++i)
+                if (learnSolved & (1ULL << i)) ++solvedCount;
+            lines.push_back(text("Learn Challenges - Basics, Tactics, Endgames") | bold |
+                            color(Color::YellowLight));
+            lines.push_back(text(std::to_string(solvedCount) + "/" +
+                                 std::to_string(kChallengeCount) +
+                                 " solved - guided moves with hints and explanations") | dim);
+            lines.push_back(separator());
+            if (learnSel < learnScroll) learnScroll = learnSel;
+            if (learnSel >= learnScroll + kVisible) learnScroll = learnSel - kVisible + 1;
+            int lastTrack = -1;
+            for (int i = learnScroll; i < kChallengeCount && i < learnScroll + kVisible; ++i) {
+                const Challenge& c = challengeAt(i);
+                const int track = challengeTrackIndex(c);
+                if (track != lastTrack) {
+                    lines.push_back(text("  " + challengeTrackName(track)) | bold | dim);
+                    lastTrack = track;
+                }
+                const bool solved = (learnSolved & (1ULL << i)) != 0;
+                std::string row = (i == learnSel ? "> " : "  ") +
+                                  std::to_string(i + 1) + ". " + c.title +
+                                  (solved ? "  [solved]" : "");
+                lines.push_back(i == learnSel
+                    ? text(row) | bold | color(Color::CyanLight)
+                    : text(row) | (solved ? color(Color::GreenLight) : dim));
+            }
+            lines.push_back(separator());
+            lines.push_back(text("j/k or Up/Down move, PgUp/PgDn page, Enter start, Esc back") | dim);
             body = vbox(std::move(lines));
         } else if (overlay == Overlay::Analysis) {
             auto phasePct = [](const analysis::PhaseStat& x) -> std::string {
@@ -1827,6 +2142,9 @@ int main(int argc, char** argv) {
             : (mode == Mode::Puzzle)
                   ? std::string("Puzzle #") + std::to_string(puzzleIdx + 1) + " (" +
                         puzzleAt(puzzleIdx).tier + ")"
+            : (mode == Mode::Learn)
+                  ? std::string("Learn #") + std::to_string(learnIdx + 1) + " (" +
+                        challengeAt(learnIdx).track + ")"
                   : std::string("Battle: ") + battleLabel(battleWhite) + " (White) vs " +
                         battleLabel(battleBlack) + " (Black)";
 
@@ -1900,7 +2218,8 @@ int main(int argc, char** argv) {
             ai->busy.load() ? spinGlyph(spinFrame) + " " : std::string();
         if (showMenu) {
             footer = vbox({text(spin + statusMsg) | center | dim,
-                           text("[s] Settings: theme, flip, side · [d] Bots") | center | dim,
+                           text(std::string("[s] Settings · [d] Bots · [C] Coach: ") +
+                                (coachOn ? "on" : "off")) | center | dim,
                            text("Tip: " + tipMsg) | center | dim});
         } else if (gameOver && ai->busy.load()) {
             // Analysis of a finished game: keep the progress visible instead
@@ -1908,13 +2227,22 @@ int main(int argc, char** argv) {
             footer = text(spin + statusMsg) | center | color(Color::CyanLight) | bold;
         } else if (gameOver) {
             // Result lives in the GAME OVER banner above; here only the keys.
+            const bool learnOver = mode == Mode::Learn;
             Elements goFoot = {
-                text(mode == Mode::Puzzle
+                text(learnOver
+                         ? "[n]ext [r]etry [p]ick [m]enu [F]FEN [q]uit"
+                     : mode == Mode::Puzzle
                          ? "[n]ext [r]etry [p]ick [m]enu [F]FEN [A]nalyse [q]uit"
                          : "[r]ematch [m]enu [u]ndo [p]PGN [F]FEN [A]nalyse [q]uit") |
                     center | color(Color::RedLight) | bold,
                 text("c inside PGN/FEN copies & closes") | center | dim,
             };
+            if (learnOver && !statusMsg.empty()) {
+                Elements ex;
+                for (auto ln : textLines(wrapText("  " + statusMsg, 78)))
+                    ex.push_back(ln | center | dim);
+                goFoot.insert(goFoot.begin() + 1, ex.begin(), ex.end());
+            }
             if (!botChat.empty()) goFoot.insert(goFoot.begin() + 1,
                                                text("  " + botChat) | center | dim);
             footer = vbox(std::move(goFoot));
@@ -1953,14 +2281,30 @@ int main(int argc, char** argv) {
             Element hintLine =
                 (mode == Mode::Battle && !gameOver)
                     ? text(" [?]help [l]FEN [p/F]PGN [A]nalyse [r]estart [s]stop [q]uit") | dim
+                : (mode == Mode::Learn)
+                      ? text(" [?]help [H]int [r]etry [p]ick [n]ext [m]enu [q]uit") | dim
                 : (mode == Mode::Puzzle)
                       ? text(" [?]help [r]etry [p]ick [n]ext [m]enu [q]uit") | dim
                 : (mode == Mode::PassAndPlay)
-                      ? text(" [?]help [v]rotate [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") | dim
-                : text(" [?]help [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") |
+                      ? text(" [?]help [C]oach [v]rotate [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") | dim
+                : text(" [?]help [C]oach [H]hint [u/U]undo [l]FEN [p/F]PGN [A]nalyse [r]eset [s]resign [q]uit") |
                       dim;
             Elements foot = {statusLine};
             if (!botChat.empty()) foot.push_back(text("  " + botChat) | dim);
+            if (coachOn || !coachMsg.empty()) {
+                Element cl = text(truncText("  Coach: " + coachMsg, 78));
+                if (coachMsg.rfind("??", 0) == 0 || coachMsg.rfind("?", 0) == 0 ||
+                    coachMsg.find("Blunder") != std::string::npos ||
+                    coachMsg.find("Mistake") != std::string::npos)
+                    cl = cl | color(Color::RedLight);
+                else if (coachMsg.find("Inaccuracy") != std::string::npos)
+                    cl = cl | color(Color::YellowLight);
+                else if (!coachMsg.empty())
+                    cl = cl | color(Color::GreenLight);
+                else
+                    cl = cl | dim;
+                foot.push_back(cl);
+            }
             foot.push_back(hintLine);
             footer = vbox(std::move(foot));
         }
@@ -1981,7 +2325,23 @@ int main(int argc, char** argv) {
     auto component = CatchEvent(renderer, [&](Event event) {
         // --- Async AI results land here; the main thread applies them ------
         if (event == Event::Custom) {
-            if (ai->busy.load()) ++spinFrame;
+            if (ai->busy.load() || coach->busy.load()) ++spinFrame;
+            {
+                bool cDone = false;
+                std::string cLine;
+                {
+                    std::lock_guard<std::mutex> lk(coach->mtx);
+                    if (coach->done) {
+                        cDone = true;
+                        cLine = coach->line;
+                        coach->done = false;
+                    }
+                }
+                if (cDone) {
+                    coachMsg = cLine;
+                    if (coachJob->pending) launchCoach();
+                }
+            }
             if (pendingHint) {  // deferred hint search; its status rendered first
                 pendingHint = false;
                 ai->busy = false;
@@ -2003,6 +2363,12 @@ int main(int argc, char** argv) {
                 pendingPuzzle = false;
                 ai->busy = false;
                 runPuzzleReply();
+                return true;
+            }
+            if (pendingLearn) {  // deferred forced reply in a learn line
+                pendingLearn = false;
+                ai->busy = false;
+                runLearnReply();
                 return true;
             }
             if (pendingAi) {  // deferred VsAI think; its status already rendered
@@ -2096,7 +2462,7 @@ int main(int argc, char** argv) {
              event == Event::Character('s') || event == Event::Character('1') ||
              event == Event::Character('2') ||
              event == Event::Character('3') || event == Event::Character('4') ||
-             event == Event::Character('5'))) {
+             event == Event::Character('5') || event == Event::Character('6'))) {
             if (mode == Mode::Battle) {
                 statusMsg = "Keys wait - " + battleLabel(battleOpp()) + " is thinking.";
                 moveError = true;
@@ -2191,6 +2557,36 @@ int main(int argc, char** argv) {
                 if (event == Event::Return) {
                     overlay = Overlay::None;
                     startPuzzle(puzzleSel);
+                    return true;
+                }
+                if (event == Event::Escape) {
+                    overlay = Overlay::None;
+                    showMenu = true;
+                    statusMsg = kMenuMsg;
+                    return true;
+                }
+                return true;
+            }
+            if (overlay == Overlay::LearnPick) {
+                if (event == Event::ArrowUp || event == Event::Character('k')) {
+                    if (learnSel > 0) --learnSel;
+                    return true;
+                }
+                if (event == Event::ArrowDown || event == Event::Character('j')) {
+                    if (learnSel + 1 < kChallengeCount) ++learnSel;
+                    return true;
+                }
+                if (event == Event::PageUp) {
+                    learnSel = learnSel - 14 > 0 ? learnSel - 14 : 0;
+                    return true;
+                }
+                if (event == Event::PageDown) {
+                    learnSel = learnSel + 14 < kChallengeCount - 1 ? learnSel + 14 : kChallengeCount - 1;
+                    return true;
+                }
+                if (event == Event::Return) {
+                    overlay = Overlay::None;
+                    startLearn(learnSel);
                     return true;
                 }
                 if (event == Event::Escape) {
@@ -2335,6 +2731,12 @@ int main(int argc, char** argv) {
                     saveSide(humanSide == Side::Black ? 1 : 0);
                     return true;
                 }
+                if (event == Event::Character('C')) {
+                    coachOn = !coachOn;
+                    saveCoach(coachOn ? 1 : 0);
+                    if (!coachOn) coachMsg.clear();
+                    return true;
+                }
                 overlay = Overlay::None;  // any other key closes
                 return true;
             }
@@ -2422,6 +2824,22 @@ int main(int argc, char** argv) {
                 overlay = Overlay::PuzzlePick;
                 return true;
             }
+            if (event == Event::Character('6')) {
+                if (ai->busy) return true;
+                learnSel = learnIdx;
+                learnScroll = 0;
+                overlay = Overlay::LearnPick;
+                return true;
+            }
+            if (event == Event::Character('C')) {
+                coachOn = !coachOn;
+                saveCoach(coachOn ? 1 : 0);
+                if (!coachOn) coachMsg.clear();
+                statusMsg = coachOn ? "Coach on - get live Stockfish feedback on each move."
+                                    : "Coach off.";
+                moveError = false;
+                return true;
+            }
             return false;
         }
 
@@ -2460,6 +2878,10 @@ int main(int argc, char** argv) {
                 puzzleSel = puzzleIdx;
                 puzzleScroll = 0;
                 overlay = Overlay::PuzzlePick;
+            } else if (mode == Mode::Learn) {
+                learnSel = learnIdx;
+                learnScroll = 0;
+                overlay = Overlay::LearnPick;
             } else {
                 overlay = Overlay::Pgn;
             }
@@ -2479,6 +2901,11 @@ int main(int argc, char** argv) {
                 moveError = true;
                 return true;
             }
+            if (mode == Mode::Learn && !gameOver) {
+                statusMsg = "Undo is off in Learn - [r]etry instead.";
+                moveError = true;
+                return true;
+            }
             undo();
             return true;
         }
@@ -2493,11 +2920,16 @@ int main(int argc, char** argv) {
                 moveError = true;
                 return true;
             }
+            if (mode == Mode::Learn && !gameOver) {
+                statusMsg = "Redo is off in Learn.";
+                moveError = true;
+                return true;
+            }
             redo();
             return true;
         }
-        if ((mode == Mode::Battle || mode == Mode::Puzzle) && !gameOver &&
-            event == Event::Character('m')) {
+        if ((mode == Mode::Battle || mode == Mode::Puzzle || mode == Mode::Learn) &&
+            !gameOver && event == Event::Character('m')) {
             showMenu = true;
             statusMsg = kMenuMsg;
             refreshTip();
@@ -2537,6 +2969,19 @@ int main(int argc, char** argv) {
                     return true;
                 }
             }
+            if (mode == Mode::Learn) {
+                if (event == Event::Character('r')) { startLearn(learnIdx); return true; }
+                if (event == Event::Character('n')) {
+                    startLearn((learnIdx + 1) % kChallengeCount);
+                    return true;
+                }
+                if (event == Event::Character('p')) {
+                    learnSel = learnIdx;
+                    learnScroll = 0;
+                    overlay = Overlay::LearnPick;
+                    return true;
+                }
+            }
             if (event == Event::Character('r')) { startNewGame(); return true; }
             if (event == Event::Character('m')) {
                 showMenu = true;
@@ -2564,6 +3009,20 @@ int main(int argc, char** argv) {
                 moveError = true;
                 return true;
             }
+            if (mode == Mode::Learn) {
+                const Challenge& c = challengeAt(learnIdx);
+                if (learnHintsShown >= kChallengeHintCount) {
+                    statusMsg = "All hints shown - try the move, [r]etry or [p]ick another.";
+                    moveError = false;
+                    return true;
+                }
+                const std::string h = c.hints[learnHintsShown];
+                ++learnHintsShown;
+                statusMsg = "Hint (" + std::to_string(learnHintsShown) + "/" +
+                            std::to_string(kChallengeHintCount) + "): " + h;
+                moveError = false;
+                return true;
+            }
             if (ai->busy) return true;
             if (stockfishExe.empty()) {
                 statusMsg = "Hints need Stockfish - run 'make engine' (or pkg install stockfish).";
@@ -2580,7 +3039,24 @@ int main(int argc, char** argv) {
         }
         if (event == Event::Character('r')) {
             if (mode == Mode::Puzzle) startPuzzle(puzzleIdx);
+            else if (mode == Mode::Learn) startLearn(learnIdx);
             else startNewGame();
+            return true;
+        }
+        if (event == Event::Character('C')) {
+            if (mode == Mode::Battle || mode == Mode::Puzzle ||
+                mode == Mode::Learn || blind) {
+                statusMsg = "Coach is for Play on Person and vs Bot games.";
+                moveError = true;
+                return true;
+            }
+            coachOn = !coachOn;
+            saveCoach(coachOn ? 1 : 0);
+            if (!coachOn) coachMsg.clear();
+            statusMsg = coachOn
+                ? "Coach on - live Stockfish feedback after each move."
+                : "Coach off.";
+            moveError = false;
             return true;
         }
         // Resign: current side concedes, board resets, back to the mode menu.
@@ -2589,6 +3065,8 @@ int main(int argc, char** argv) {
             showMenu = true;
             if (mode == Mode::Puzzle)
                 statusMsg = std::string("Puzzle stopped. ") + kMenuMsg;
+            else if (mode == Mode::Learn)
+                statusMsg = std::string("Learn stopped. ") + kMenuMsg;
             else
                 statusMsg = std::string("Game resigned. ") + kMenuMsg;
             refreshTip();
@@ -2712,6 +3190,10 @@ int main(int argc, char** argv) {
     {
         std::lock_guard<std::mutex> lk(ai->mtx);
         ai->loopOpen = false;
+    }
+    {
+        std::lock_guard<std::mutex> lk(coach->mtx);
+        coach->loopOpen = false;
     }
     return 0;
 }

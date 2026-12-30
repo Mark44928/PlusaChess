@@ -75,6 +75,7 @@ cat > "$TMPDIR/chess_test.cpp" << 'EOF'
 #include <vector>
 #include "analysis.h"
 #include "bots.h"
+#include "challenges.h"
 #include "chess.h"
 #include "llm.h"
 #include "puzzles.h"
@@ -137,6 +138,36 @@ static void checkPuzzles() {
     assert(puzzleAt(kPuzzleCount).fen == puzzleAt(0).fen);
 }
 
+static void checkChallenges() {
+    assert(kChallengeCount == 18);
+    assert(kChallengeTrackCount == 3);
+    for (int i = 0; i < kChallengeCount; ++i) {
+        const Challenge& c = challengeAt(i);
+        assert(c.track && *c.track && c.title && *c.title);
+        assert(c.goal && *c.goal && c.fen && *c.fen);
+        assert(c.explain && *c.explain);
+        (void)challengeTrackIndex(c);
+        for (int k = 0; k < kChallengeHintCount; ++k)
+            assert(c.hints[k] && *c.hints[k]);
+        ChessBoard cb;
+        assert(cb.setFen(c.fen));
+        assert(!cb.isCheckmate(cb.sideToMove()));
+        assert(!cb.isStalemate(cb.sideToMove()));
+        const int total = challengeSolutionLen(c);
+        assert(total >= 1 && total <= 5 && (total % 2) == 1);
+        assert(c.moves == total);
+        for (int k = 0; k < total; ++k) {
+            Move m{{-1, -1}, {-1, -1}};
+            assert(matchUciMove(c.solution[k], cb.legalMoves(), m));
+            cb.makeMove(m);
+        }
+    }
+    assert(challengeAt(kChallengeCount).fen == challengeAt(0).fen);
+    assert(challengeTrackName(0) == "Basics");
+    assert(challengeTrackName(1) == "Tactics");
+    assert(challengeTrackName(2) == "Endgames");
+}
+
 static Move findMove(const ChessBoard& b, const std::string& s) {
     Square from = sq(s[0], s[1]), to = sq(s[2], s[3]);
     for (auto& m : b.legalMoves())
@@ -153,6 +184,7 @@ static void play(ChessBoard& b, const std::string& s) {
 int main(int, char** argv) {
     checkBots();
     checkPuzzles();
+    checkChallenges();
     // --- Basic board / move generation ---------------------------------
     ChessBoard b;
     std::string fen = b.fen();
@@ -680,6 +712,61 @@ EOF
     fi
 else
     pass=$((pass+1))  # skipped: no engine via env, PATH, or engines/
+fi
+
+# Learn challenges: data.js must be an exact mirror of src/challenges.h, and
+# every solution line must be legal chess.
+if command -v node >/dev/null 2>&1; then
+cat > "$TMPDIR/check_challenge_mirror.mjs" << 'EOF'
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+const root = process.argv[2];
+const { CHALLENGES } = await import(pathToFileURL(path.join(root, "data.js")).href);
+const { Chess } = await import(pathToFileURL(path.join(root, "vendor/chess.js")).href);
+const src = fs.readFileSync(path.join(root, "src/challenges.h"), "utf8");
+const re = /\{\s*"([^"]*)",\s*"([^"]*)",\s*"([^"]*)",\s*"([^"]+)",\s*(\d+),\s*\{([^}]*)\},\s*\{([^}]*)\},\s*"([^"]*)"\s*\}/g;
+const header = [...src.matchAll(re)].map((m) => ({
+  track: m[1],
+  title: m[2],
+  goal: m[3],
+  fen: m[4],
+  moves: Number(m[5]),
+  solution: [...m[6].matchAll(/"([^"]*)"/g)].map((x) => x[1]),
+  hints: [...m[7].matchAll(/"([^"]*)"/g)].map((x) => x[1]),
+  explain: m[8],
+}));
+if (header.length !== 18 || CHALLENGES.length !== 18) {
+  console.error(`challenge counts differ: header=${header.length} data=${CHALLENGES.length}`);
+  process.exit(1);
+}
+for (let i = 0; i < header.length; i++) {
+  const a = header[i], b = CHALLENGES[i];
+  for (const k of ["track", "title", "goal", "fen", "moves", "solution", "hints", "explain"]) {
+    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) {
+      console.error(`challenge ${i + 1} mismatch on ${k}: ${JSON.stringify(a[k])} vs ${JSON.stringify(b[k])}`);
+      process.exit(1);
+    }
+  }
+  const g = new Chess();
+  try { g.load(b.fen); } catch (e) { console.error(`bad FEN in challenge ${i + 1}: ${e.message}`); process.exit(1); }
+  if (g.isGameOver()) { console.error(`challenge ${i + 1} already over`); process.exit(1); }
+  for (const u of b.solution) {
+    const mv = { from: u.slice(0, 2), to: u.slice(2, 4), ...(u[4] ? { promotion: u[4] } : {}) };
+    const legal = g.moves({ verbose: true }).find((m) => m.from === mv.from && m.to === mv.to && (!mv.promotion || m.promotion === mv.promotion));
+    if (!legal) { console.error(`illegal solution move ${u} in challenge ${i + 1}`); process.exit(1); }
+    g.move(mv);
+  }
+}
+EOF
+    if node "$TMPDIR/check_challenge_mirror.mjs" "$(cd "$(dirname "$0")/.." && pwd)" 2>/dev/null; then
+        pass=$((pass+1))
+    else
+        echo "FAIL: Learn challenges mirror (challenges.h vs data.js)"
+        fail=$((fail+1))
+    fi
+else
+    pass=$((pass+1))  # skipped: no node
 fi
 
 echo ""

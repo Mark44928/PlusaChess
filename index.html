@@ -223,7 +223,15 @@ body.puzzle-mode #btn-review,
 body.puzzle-mode #btn-review2,
 body.puzzle-mode #btn-nav-review,
 body.puzzle-mode #mobile-bar button[data-proxy="#btn-redo"],
-body.puzzle-mode #mobile-bar button[data-proxy="#btn-resign"]{display:none}
+body.puzzle-mode #mobile-bar button[data-proxy="#btn-resign"],
+body.learn-mode #btn-new,
+body.learn-mode #btn-redo,
+body.learn-mode #btn-resign,
+body.learn-mode #btn-review,
+body.learn-mode #btn-review2,
+body.learn-mode #btn-nav-review,
+body.learn-mode #mobile-bar button[data-proxy="#btn-redo"],
+body.learn-mode #mobile-bar button[data-proxy="#btn-resign"]{display:none}
 .move-list{display:grid;grid-template-columns:40px minmax(0,1fr) minmax(0,1fr);align-content:start;min-height:112px;max-height:236px;overflow-y:auto;border-radius:5px;background:#2a2826;font-size:13.5px;scrollbar-width:thin}
 .move-list > *{display:flex;align-items:center;min-height:28px;padding:4px 8px;background:rgba(255,255,255,.035)}
 .move-list > *:nth-child(6n+4),.move-list > *:nth-child(6n+5),.move-list > *:nth-child(6n+6){background:transparent}
@@ -232,6 +240,20 @@ body.puzzle-mode #mobile-bar button[data-proxy="#btn-resign"]{display:none}
 .move-list .ply.cur{background:var(--panel-3);color:#fff;font-weight:800;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
 .move-list .empty{grid-column:1/-1;justify-content:center;text-align:center;color:var(--dim);font-size:12.5px;padding:16px 10px;background:transparent;white-space:normal}
 .engine-line{font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--soft);white-space:pre-wrap;background:#2a2826;border-radius:5px;padding:9px 10px;min-height:38px;overflow-wrap:anywhere}
+.coach-toggle{display:flex;align-items:center;gap:7px;font-size:11px;font-weight:700;color:var(--muted);text-transform:none;letter-spacing:0;cursor:pointer}
+.coach-card{display:flex;gap:10px;padding:10px 12px;border-radius:8px;background:#fff;color:#312e2b;border-left:4px solid transparent}
+.coach-card.best{border-left-color:#81b64c}
+.coach-card.excellent{border-left-color:#96bc4b}
+.coach-card.good{border-left-color:#95b776}
+.coach-card.inaccuracy{border-left-color:#f7c631}
+.coach-card.mistake{border-left-color:#ffa459}
+.coach-card.blunder{border-left-color:#fa412d}
+.coach-body{min-width:0;flex:1}
+.coach-body p{margin:0;color:#312e2b;font-size:13px;font-weight:600;line-height:1.42}
+.coach-actions{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.coach-actions button{min-height:30px;padding:4px 10px;font-size:12px;box-shadow:0 3px 0 #1f1d1b}
+.coach-summary{margin:12px 24px 0;font-size:12.5px;font-weight:600;line-height:1.45;color:var(--muted)}
+.learn-explain{margin:12px 0 0;padding:12px 14px;border-radius:8px;background:var(--panel-2);border-left:4px solid var(--brand);color:var(--soft);font-size:13.5px;line-height:1.5}
 .tool-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .tool-grid button{display:flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:7px 8px;font-size:12.5px;font-weight:700}
 .tool-grid button .ic{width:15px;height:15px}
@@ -489,6 +511,8 @@ footer a:hover{color:#fff;text-decoration:underline}
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
   <symbol id="i-hash" viewBox="0 0 24 24"><line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
+  <symbol id="i-coach" viewBox="0 0 24 24"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></symbol>
 </svg>
 
 <aside class="nav-rail" id="nav-rail" aria-label="Main navigation">
@@ -500,9 +524,11 @@ footer a:hover{color:#fff;text-decoration:underline}
     <div class="nav-label">Play</div>
     <button data-mode="pvp" class="nav-btn active" role="tab" aria-selected="true"><svg class="ic"><use href="#i-users"/></svg><span>Pass &amp; Play</span></button>
     <button data-mode="bot" class="nav-btn" role="tab" aria-selected="false"><svg class="ic"><use href="#i-cpu"/></svg><span>VS Bot</span></button>
+    <button id="btn-nav-coach" class="nav-btn" type="button" title="Play with Coach feedback"><svg class="ic"><use href="#i-coach"/></svg><span>Play with Coach</span></button>
     <button data-mode="battle" class="nav-btn" role="tab" aria-selected="false"><svg class="ic"><use href="#i-swords"/></svg><span>Battle</span></button>
     <button data-mode="kilo" class="nav-btn" role="tab" aria-selected="false"><svg class="ic"><use href="#i-sparkles"/></svg><span>Kilo AI</span></button>
     <div class="nav-label">Train</div>
+    <button data-mode="learn" class="nav-btn" id="nav-learn" role="tab" aria-selected="false"><svg class="ic"><use href="#i-book"/></svg><span>Learn</span></button>
     <button data-mode="puzzle" class="nav-btn" id="nav-puzzle" role="tab" aria-selected="false"><svg class="ic"><use href="#i-puzzle"/></svg><span>Puzzles</span></button>
     <button data-mode="blind" class="nav-btn" id="nav-blind" role="tab" aria-selected="false"><svg class="ic"><use href="#i-eye-off"/></svg><span>Blindfold</span></button>
   </nav>
@@ -612,6 +638,12 @@ footer a:hover{color:#fff;text-decoration:underline}
             <button id="btn-puzzle-restart" class="secondary" type="button" title="Restart this puzzle"><svg class="ic"><use href="#i-rotate"/></svg>Restart</button>
             <button id="btn-puzzle-next" class="primary" type="button" title="Start the next puzzle"><svg class="ic"><use href="#i-play"/></svg>Next</button>
           </div>
+          <div class="row setup-row" id="learn-row" style="display:none">
+            <div class="field grow"><label for="learn-select">Learn Challenge</label><select id="learn-select"></select></div>
+            <span class="pill" id="learn-info"></span>
+            <button id="btn-learn-restart" class="secondary" type="button" title="Restart this challenge"><svg class="ic"><use href="#i-rotate"/></svg>Restart</button>
+            <button id="btn-learn-next" class="primary" type="button" title="Start the next challenge"><svg class="ic"><use href="#i-play"/></svg>Next</button>
+          </div>
         </div>
 
         <div class="controls" role="group" aria-label="Game actions">
@@ -624,6 +656,23 @@ footer a:hover{color:#fff;text-decoration:underline}
           <button id="btn-review" class="secondary" type="button" title="Review the whole game with Stockfish"><svg class="ic"><use href="#i-scan"/></svg>Review</button>
           <button id="btn-resign" class="secondary" type="button" title="Resign the game"><svg class="ic"><use href="#i-flag"/></svg>Resign</button>
         </div>
+
+        <section class="panel-section" id="coach-panel" aria-label="Coach">
+          <div class="section-head">
+            <h3>Coach</h3>
+            <label class="coach-toggle"><span>Play with Coach</span><input type="checkbox" id="coach-toggle" aria-label="Play with Coach"></label>
+          </div>
+          <div class="coach-card" id="coach-card">
+            <span class="coach-av"><img src="vendor/pieces/wN.svg" alt=""></span>
+            <div class="coach-body">
+              <p id="coach-msg">Turn on Coach for move-by-move feedback, or press Get tip for a hint about the position.</p>
+              <div class="coach-actions">
+                <button id="btn-coach-tip" class="secondary" type="button"><svg class="ic"><use href="#i-bulb"/></svg>Get tip</button>
+                <span class="pill" id="coach-stats" style="display:none"></span>
+              </div>
+            </div>
+          </div>
+        </section>
 
         <section class="panel-section" aria-label="Moves">
           <div class="section-head"><h3>Moves</h3></div>

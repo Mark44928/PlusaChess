@@ -18,11 +18,12 @@ Stockfish.
 A full browser version lives at the repo root ([`index.html`](index.html)) and
 is live at https://mark44928.github.io/PlusaChess/. It has Pass & Play, all 21
 bots with their chat and gambit books, Blindfold, Battle mode, 64 puzzles,
-hints, Stockfish analysis, PGN/FEN import/export, themes, and the restored
-**Kilo AI** mode (keyless free models from `ai-gateway.kilo.ai`: pick a free
-model and play against an LLM). Auto-analysis evaluates each position live in
-the eval bar and runs the full Game Review automatically when a game ends
-(toggle it in Settings). Stockfish runs locally as a Web Worker (vendored
+18 guided **Learn** challenges, live **Coach** feedback, hints, Stockfish
+analysis, PGN/FEN import/export, themes, and the restored **Kilo AI** mode
+(keyless free models from `ai-gateway.kilo.ai`: pick a free model and play
+against an LLM). Auto-analysis evaluates each position live in the eval bar
+and runs the full Game Review automatically when a game ends (toggle it in
+Settings). Stockfish runs locally as a Web Worker (vendored
 `vendor/stockfish.js` + `vendor/stockfish.wasm`).
 
 Start it locally with:
@@ -79,6 +80,19 @@ python3 -m http.server 8080 --bind 127.0.0.1
   the winning moves; wrong moves are rejected, forced replies play
   automatically, and solved puzzles are ticked and saved. `n` next, `p`
   picker, `r` retry, `m` menu.
+- **Learn**: mode `[6]` offers 18 guided challenges across three tracks
+  (Basics, Tactics, Endgames). Each has a goal, a start position, a legal
+  solution line, three progressive hints and an explanation on solve. Wrong
+  moves are rejected, forced replies play automatically, and solved
+  challenges are saved. `H` hint, `n` next, `p` picker, `r` retry, `m` menu.
+  The web version mirrors the same challenge data with the same three-track
+  progress.
+- **Coach** (`C`): live Stockfish feedback on the moves you play in Play on
+  Person and vs Bot games. Each move is graded Best, Excellent, Good,
+  Inaccuracy, Mistake or Blunder against the engine's top move, with a short
+  tip and the best alternative when you missed it. The setting persists; in
+  the web version toggle **Play with Coach** in the Coach panel or press `C`,
+  and use **Get tip** for a position hint.
 - **Game analysis** (`A`): a Chess.com-style review computed by the bundled
   Stockfish. Per-move verdicts (★ Best, ! Excellent, ✓ Good, ?! Inaccuracy,
   ? Mistake, ?? Blunder), accuracy % and ACPL per player, phase splits, an
@@ -151,8 +165,9 @@ On launch, pick a mode:
 - `[3]` Blindfold (board hidden, type your moves; same bots)
 - `[4]` Battle: pick two opponents (bot or Stockfish) and watch them play; the same opponent on both sides is allowed
 - `[5]` Puzzles: 64 puzzles, mates plus tactics and endgames (forks, pins, skewers, promotion); progress saved
+- `[6]` Learn: 18 guided challenges across Basics, Tactics and Endgames; progress saved
 - `[d]` Bots: pick the opponent, Fib 0 Elo up to Nox at max
-- `[s]` Settings (board theme with color previews, flip, side)
+- `[s]` Settings (board theme with color previews, flip, side, coach)
 - `[q]` Quit
 
 A random tip shows under the menu, and `?` opens help from there too. The
@@ -167,6 +182,7 @@ Settings keys (open with `s` at the menu):
 | `t` | Cycle board theme (previews shown per row) |
 | `v` | Toggle flip (Play on Person) |
 | `c` | Toggle playing White or Black vs the bot / Blindfold |
+| `C` | Toggle live Coach feedback (also `C` in game) |
 | `Esc` | Close (any other key also closes) |
 
 ### Controls
@@ -183,7 +199,8 @@ Settings keys (open with `s` at the menu):
 | `l` | Load a FEN position |
 | `p` / `F` | Show PGN / FEN (`c` copies & closes; selection stays clean, no border) |
 | `A` (or `a` on game over) | Analyse the game (Stockfish review) |
-| `H` | Hint: Stockfish's suggested move for this position (SAN in the status line) |
+| `H` | Hint: Stockfish's suggested move; in Learn, reveals the next progressive hint |
+| `C` | Toggle Coach: live Stockfish verdict after each of your moves |
 | `j` / `k`, `PgUp` / `PgDn` | Browse the analysis / model-picker lists |
 | `m` | Back to the mode menu (on game over) |
 | `?` or `F1` | Help overlay |
