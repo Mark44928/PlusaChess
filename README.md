@@ -18,8 +18,10 @@ Stockfish.
 A full browser version lives at the repo root ([`index.html`](index.html)) and
 is live at https://mark44928.github.io/PlusaChess/. It has Pass & Play, all 21
 bots with their chat and gambit books, Blindfold, Battle mode, 64 puzzles,
-18 guided **Learn** challenges, live **Coach** feedback, hints, Stockfish
-analysis, PGN/FEN import/export, themes, and the restored **Kilo AI** mode
+18 guided **Learn** challenges, live **Coach** feedback with five switchable
+coach personas plus Hint/Threat helpers, chess clocks, opening recognition,
+hints, Stockfish analysis, PGN/FEN import/export, themes, and the restored
+**Kilo AI** mode
 (keyless free models from `ai-gateway.kilo.ai`: pick a free model and play
 against an LLM). Auto-analysis evaluates each position live in the eval bar
 and runs the full Game Review automatically when a game ends (toggle it in
@@ -99,8 +101,15 @@ python3 -m http.server 8080 --bind 127.0.0.1
   Person and vs Bot games. Each move is graded Best, Excellent, Good,
   Inaccuracy, Mistake or Blunder against the engine's top move, with a short
   tip and the best alternative when you missed it. The setting persists; in
-  the web version toggle **Play with Coach** in the Coach panel or press `C`,
-  and use **Get tip** for a position hint.
+  the web version toggle **Play with Coach** in the Coach panel or press `C`.
+  Five coach personas (`src/coaches.h`, mirrored as `COACHES` in `data.js`)
+  each have their own avatar, accent colour and voice for every verdict:
+  Coach Nora (Patient Teacher), Coach Blaze (Hype Trainer), Professor Owl
+  (Positional Sage), Rook (Street Coach) and Nibbles (Chaotic Oracle). Click
+  the coach avatar in the panel (or pick one in Settings → Coach persona; TUI
+  Settings `[k]`) to switch. **Hint** gives a persona nudge and reveals the
+  move on a second press; **Threat** highlights the move your opponent is
+  eyeing as a red arrow. `coachpersona.txt` remembers the TUI pick.
 - **Game analysis** (`A`): a Chess.com-style review computed by the bundled
   Stockfish. Per-move verdicts (★ Best, ! Excellent, ✓ Good, ?! Inaccuracy,
   ? Mistake, ?? Blunder), accuracy % and ACPL per player, phase splits, an
@@ -202,6 +211,8 @@ Settings keys (open with `s` at the menu):
 | `v` | Toggle flip (Play on Person) |
 | `c` | Toggle playing White or Black vs the bot / Blindfold |
 | `C` | Toggle live Coach feedback (also `C` in game) |
+| `k` | Cycle coach persona (Nora, Blaze, Professor Owl, Rook, Nibbles) |
+| `o` | Cycle chess clock preset (Off, 1+0 ... 30+0) |
 | `Esc` | Close (any other key also closes) |
 
 ### Controls

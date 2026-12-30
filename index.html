@@ -270,6 +270,20 @@ body.learn-mode #mobile-bar button[data-proxy="#btn-resign"]{display:none}
 .coach-body p{margin:0;color:#312e2b;font-size:13px;font-weight:600;line-height:1.42}
 .coach-actions{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
 .coach-actions button{min-height:30px;padding:4px 10px;font-size:12px;box-shadow:0 3px 0 #1f1d1b}
+button.coach-av{border:0;padding:0;cursor:pointer;min-height:0;box-shadow:none;transition:transform .12s ease}
+button.coach-av:hover{transform:scale(1.06)}
+.coach-id{margin:0 0 3px;display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+.coach-id strong{font-size:13px;font-weight:800;color:#262421}
+.coach-id span{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#6f6c66}
+.coach-grid{display:grid;gap:8px;margin:14px 0}
+.coach-opt{display:flex;align-items:center;gap:11px;width:100%;padding:10px 12px;border-radius:8px;background:var(--panel-2);box-shadow:0 3px 0 #1f1d1b;text-align:left;color:#fff;cursor:pointer}
+.coach-opt:hover{background:#474441}
+.coach-opt.sel{outline:2px solid var(--brand);outline-offset:-2px}
+.coach-opt .coach-av{background:#e6e6e1}
+.coach-opt-text{min-width:0;display:flex;flex-direction:column;gap:2px}
+.coach-opt-text strong{font-size:14px;font-weight:800;color:#fff}
+.coach-opt-text small{font-size:12px;font-weight:500;color:var(--muted);line-height:1.35}
+.coach-opt .pill{margin-left:auto;flex:none}
 .coach-summary{margin:12px 24px 0;font-size:12.5px;font-weight:600;line-height:1.45;color:var(--muted)}
 .learn-explain{margin:12px 0 0;padding:12px 14px;border-radius:8px;background:var(--panel-2);border-left:4px solid var(--brand);color:var(--soft);font-size:13.5px;line-height:1.5}
 .tool-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -687,11 +701,15 @@ footer a:hover{color:#fff;text-decoration:underline}
             <label class="coach-toggle"><span>Play with Coach</span><input type="checkbox" id="coach-toggle" aria-label="Play with Coach"></label>
           </div>
           <div class="coach-card" id="coach-card">
-            <span class="coach-av"><img src="vendor/pieces/wN.svg" alt=""></span>
+            <button class="coach-av" id="coach-avatar" type="button" title="Switch coach" aria-label="Switch coach">
+              <img src="vendor/pieces/wN.svg" alt="Coach Nora">
+            </button>
             <div class="coach-body">
-              <p id="coach-msg">Turn on Coach for move-by-move feedback, or press Get tip for a hint about the position.</p>
+              <p class="coach-id"><strong id="coach-name">Coach Nora</strong> <span id="coach-title">Patient Teacher</span></p>
+              <p id="coach-msg">Turn on Coach for move-by-move feedback, or press Hint for a nudge about the position.</p>
               <div class="coach-actions">
-                <button id="btn-coach-tip" class="secondary" type="button"><svg class="ic"><use href="#i-bulb"/></svg>Get tip</button>
+                <button id="btn-coach-tip" class="secondary" type="button" title="Ask your coach for a nudge (press again to reveal the move)"><svg class="ic"><use href="#i-bulb"/></svg>Hint</button>
+                <button id="btn-coach-threat" class="secondary" type="button" title="Show the move your opponent is eyeing"><svg class="ic"><use href="#i-scan"/></svg>Threat</button>
                 <span class="pill" id="coach-stats" style="display:none"></span>
               </div>
             </div>

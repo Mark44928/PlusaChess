@@ -1640,3 +1640,92 @@ export const OPENINGS = [
  ["d4 f5", "Dutch Defense"],
  ["d4 e6", "Queen's Pawn: French Defense"]
 ];
+
+// Coach personas: mirror of src/coaches.h (look + voice per persona).
+export const COACHES = [
+ {
+  "id": "nora",
+  "name": "Coach Nora",
+  "title": "Patient Teacher",
+  "tagline": "Warm, clear feedback that builds solid fundamentals.",
+  "avatar": "wN",
+  "accent": "#81b64c",
+  "lines": {
+   "Best": "Beautiful - that's the move I wanted to see!",
+   "Excellent": "Excellent! You kept the pressure right where it belongs.",
+   "Good": "Solid choice. There was a sharper idea, but this works.",
+   "Inaccuracy": "Almost - take a breath and check what your opponent threatens.",
+   "Mistake": "That lets the advantage slip. Look for checks, captures and threats first.",
+   "Blunder": "Ouch, that one hurts. Pause and scan forcing moves before you commit."
+  },
+  "hint": "Ask yourself: what is my opponent threatening, and which piece is doing the most work?"
+ },
+ {
+  "id": "blaze",
+  "name": "Coach Blaze",
+  "title": "Hype Trainer",
+  "tagline": "High-energy coaching that celebrates every good idea.",
+  "avatar": "wQ",
+  "accent": "#f7c631",
+  "lines": {
+   "Best": "BOOM! Top move - absolute fire!",
+   "Excellent": "Massive! That's exactly the energy we need.",
+   "Good": "Nice, solid. But I know you've got a flashier one in you.",
+   "Inaccuracy": "Close! Don't rush - spot the tactic before you fire.",
+   "Mistake": "Whoa, that one stings. Reset and hunt for a forcing move.",
+   "Blunder": "Blunder alert! Deep breath - checks, captures, threats, then move."
+  },
+  "hint": "Find the most forcing move on the board - checks, captures, threats!"
+ },
+ {
+  "id": "owl",
+  "name": "Professor Owl",
+  "title": "Positional Sage",
+  "tagline": "Calm, patient lessons about plans and piece activity.",
+  "avatar": "bB",
+  "accent": "#5b9bd5",
+  "lines": {
+   "Best": "Precisely right. That move improves your position and restricts theirs.",
+   "Excellent": "Very strong. Your pieces are working together harmoniously.",
+   "Good": "Reasonable. Consider whether a more active plan existed.",
+   "Inaccuracy": "A slight concession. Ask what your opponent's plan is now.",
+   "Mistake": "This disrupts your structure. Prioritise king safety and piece activity.",
+   "Blunder": "A serious lapse. Step back and evaluate the position before moving."
+  },
+  "hint": "Look at the whole board: improve your worst-placed piece or secure your king."
+ },
+ {
+  "id": "rook",
+  "name": "Rook",
+  "title": "Street Coach",
+  "tagline": "Blunt, fearless table talk with zero sugar-coating.",
+  "avatar": "bR",
+  "accent": "#fa412d",
+  "lines": {
+   "Best": "Yeah, that's the move. Cold-blooded.",
+   "Excellent": "Strong. Don't get cocky - keep pressing.",
+   "Good": "Fine, but you left a sharper shot on the table.",
+   "Inaccuracy": "Loose. You're giving away tempo for nothing.",
+   "Mistake": "That's sloppy. You just handed them a free chance.",
+   "Blunder": "What was that?! Slow down and actually calculate."
+  },
+  "hint": "Stop guessing. Look for the move that creates a real threat."
+ },
+ {
+  "id": "nibbles",
+  "name": "Nibbles",
+  "title": "Chaotic Oracle",
+  "tagline": "A mysterious chess cat with playful, prophetic wisdom.",
+  "avatar": "wP",
+  "accent": "#b56cff",
+  "lines": {
+   "Best": "Hehe, purrfect. The prophecy holds.",
+   "Excellent": "Sharp claws! The board bends to your will.",
+   "Good": "A tidy paw. Something shinier was hiding, though.",
+   "Inaccuracy": "A whisker off. The mouse is getting away.",
+   "Mistake": "You batted at a shadow - the trap was right there.",
+   "Blunder": "Oh no, you knocked the pieces off the table. Again."
+  },
+  "hint": "Follow the scent: what becomes stronger if you move it?"
+ }
+];

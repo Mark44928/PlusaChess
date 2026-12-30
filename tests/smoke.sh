@@ -77,6 +77,7 @@ cat > "$TMPDIR/chess_test.cpp" << 'EOF'
 #include "bots.h"
 #include "challenges.h"
 #include "chess.h"
+#include "coaches.h"
 #include "llm.h"
 #include "openings.h"
 #include "puzzles.h"
@@ -623,6 +624,21 @@ int main(int, char** argv) {
     assert(timeControlAt(kDefaultTimeControl).baseSec == 600);
     assert(std::string(timeControlAt(3).label) == "3+2");
     assert(timeControlAt(-1).baseSec == timeControlAt(9).baseSec);
+    // Coach personas: five, unique ids, default is nora, wrap-around safe and
+    // every verdict index yields a persona line.
+    assert(kCoachCount == 5);
+    assert(std::string(coachAt(kDefaultCoach).id) == "nora");
+    for (int i = 0; i < kCoachCount; ++i) {
+        const CoachPersona& c = coachAt(i);
+        assert(c.id && c.name && c.title && c.avatar && c.accent);
+        for (int v = 0; v < 6; ++v) {
+            const char* line = coachVerdictLine(c, v);
+            assert(line && *line);
+        }
+        assert(std::string(coachAt(i).id) != std::string(coachAt((i + 1) % kCoachCount).id));
+    }
+    assert(std::string(coachAt(kCoachCount).id) == "nora");
+    assert(std::string(coachAt(-1).id) == "nibbles");
     std::cout << "chess module OK\n";
     return 0;
 }
@@ -849,6 +865,40 @@ function openingFor(sans) {
 }
 if (openingFor(["e4", "e5", "Nf3", "Nc6", "Bb5"]) !== "Ruy Lopez") process.exit(1);
 if (openingFor(["e4+"]) !== "King's Pawn Opening") process.exit(1);
+// Coach personas: data.js COACHES must mirror src/coaches.h (every field and
+// verdict line) and app.js must expose the swap/hint/threat helpers.
+const { COACHES } = await import(pathToFileURL(path.join(root, "data.js")).href);
+const coachSrc = fs.readFileSync(path.join(root, "src/coaches.h"), "utf8");
+const coachCount = Number((coachSrc.match(/kCoachCount\s*=\s*(\d+)/) || [])[1]);
+if (coachCount !== 5 || COACHES.length !== 5) {
+  console.error(`coach counts differ: header=${coachCount} data=${COACHES.length}`);
+  process.exit(1);
+}
+const verdicts = ["Best", "Excellent", "Good", "Inaccuracy", "Mistake", "Blunder"];
+const seen = new Set();
+for (const c of COACHES) {
+  if (seen.has(c.id)) { console.error(`duplicate coach id ${c.id}`); process.exit(1); }
+  seen.add(c.id);
+  for (const field of [c.id, c.name, c.title, c.tagline, c.avatar, c.accent, c.hint]) {
+    if (!coachSrc.includes(JSON.stringify(field))) {
+      console.error(`coaches.h missing ${c.id} field: ${field}`);
+      process.exit(1);
+    }
+  }
+  for (const v of verdicts) {
+    const line = c.lines && c.lines[v];
+    if (!line || !coachSrc.includes(JSON.stringify(line))) {
+      console.error(`coaches.h missing ${c.id} line for ${v}`);
+      process.exit(1);
+    }
+  }
+}
+for (const fn of [/function currentCoach/, /function coachVoice/, /function coachThreat/, /function openCoachPicker/]) {
+  if (!fn.test(appSrc)) {
+    console.error(`app.js missing ${fn}`);
+    process.exit(1);
+  }
+}
 EOF
     if node "$TMPDIR/check_overhaul_mirror.mjs" "$(cd "$(dirname "$0")/.." && pwd)" 2>/dev/null; then
         pass=$((pass+1))

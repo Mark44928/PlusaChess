@@ -1,5 +1,5 @@
 import { Chess } from "./vendor/chess.js";
-import { BOTS, PUZZLES, CHALLENGES, OPENINGS } from "./data.js";
+import { BOTS, PUZZLES, CHALLENGES, OPENINGS, COACHES } from "./data.js";
 import { Stockfish } from "./engine.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -80,6 +80,7 @@ const state = {
   coachMsg: "",
   coachVerdict: "",
   coachTipBusy: false,
+  coachBest: null,
   kiloModels: [],
   kiloModel: "",
   kiloSide: "w",
@@ -119,6 +120,8 @@ function loadSettings() {
     rotateOnMove: false,
     autoAnalyse: true,
     coach: false,
+    coachId: "nora",
+    coachArrows: true,
     timeControl: "10+0",
   };
   try {
@@ -135,6 +138,8 @@ function loadSettings() {
       rotateOnMove: raw.rotateOnMove === true,
       autoAnalyse: raw.autoAnalyse !== false,
       coach: raw.coach === true,
+      coachId: COACHES.some((c) => c.id === raw.coachId) ? raw.coachId : "nora",
+      coachArrows: raw.coachArrows !== false,
       timeControl: TIME_CONTROLS.some((t) => t.id === raw.timeControl) ? raw.timeControl : "10+0",
     };
   } catch {
@@ -1574,6 +1579,7 @@ function afterMove(byHuman) {
   state.selected = null;
   state.hint = null;
   state.viewPly = null;
+  state.coachBest = null;
   clearAnnotations();
   const hist = chess.history({ verbose: true });
   const last = hist[hist.length - 1];
@@ -2664,6 +2670,13 @@ function badgeHtml(v) {
 
 // ── live coach ───────────────────────────────────────────────────────────
 const COACH_GLYPHS = { Best: "★", Excellent: "!", Good: "✓", Inaccuracy: "?", Mistake: "?!", Blunder: "??" };
+function currentCoach() {
+  return COACHES.find((c) => c.id === state.settings.coachId) || COACHES[0];
+}
+function coachVoice(verdict) {
+  const c = currentCoach();
+  return (c.lines && c.lines[verdict]) || COACH_TIPS[verdict] || "";
+}
 const COACH_TIPS = {
   Best: "top move, exactly what Stockfish wanted.",
   Excellent: "nearly perfect, keeps your advantage.",
@@ -2678,23 +2691,41 @@ function clearCoachFeedback() {
   state.coachVerdict = "";
   state.coachStats = {};
   state.coachTipBusy = false;
+  state.coachBest = null;
 }
 function syncCoachUI() {
   const toggle = $("#coach-toggle");
   if (toggle) toggle.checked = !!state.settings.coach;
+  const coach = currentCoach();
   const card = $("#coach-card");
   if (card) {
     card.classList.remove("best", "excellent", "good", "inaccuracy", "mistake", "blunder");
     if (state.coachVerdict) card.classList.add(state.coachVerdict.toLowerCase());
+    card.style.setProperty("--coach-accent", coach.accent || "#81b64c");
   }
+  const avatarBtn = $("#coach-avatar");
+  if (avatarBtn) {
+    const img = avatarBtn.querySelector("img");
+    if (img) {
+      img.src = `vendor/pieces/${coach.avatar}.svg`;
+      img.alt = coach.name;
+    }
+    avatarBtn.title = `Switch coach (${coach.name})`;
+    avatarBtn.setAttribute("aria-label", `Switch coach — current: ${coach.name}`);
+    avatarBtn.style.background = `${coach.accent}26`;
+  }
+  const nameEl = $("#coach-name");
+  if (nameEl) nameEl.textContent = coach.name;
+  const titleEl = $("#coach-title");
+  if (titleEl) titleEl.textContent = coach.title;
   const msg = $("#coach-msg");
   if (msg) {
     if (state.coachMsg) {
       msg.textContent = state.coachMsg;
     } else if (state.settings.coach) {
-      msg.textContent = "Coach on — make a move and I'll review it. Or press Get tip.";
+      msg.textContent = `${coach.name} is watching — make a move for feedback, or press Hint.`;
     } else {
-      msg.textContent = "Turn on Coach for move-by-move feedback, or press Get tip for a hint about the position.";
+      msg.textContent = "Turn on Coach for move-by-move feedback, or press Hint for a nudge about the position.";
     }
   }
   const stats = $("#coach-stats");
@@ -2712,6 +2743,8 @@ function syncCoachUI() {
   }
   const tipBtn = $("#btn-coach-tip");
   if (tipBtn) tipBtn.disabled = state.gameOver || state.mode === "battle" || state.coachTipBusy;
+  const threatBtn = $("#btn-coach-threat");
+  if (threatBtn) threatBtn.disabled = state.gameOver || state.mode === "battle" || state.coachTipBusy;
 }
 function sanForUci(fen, uci) {
   if (!uci) return "";
@@ -2767,7 +2800,7 @@ function coachReviewLastMove() {
       const best = !!(before.uci && before.uci === playedUci);
       const verdict = reviewVerdict(loss, best);
       const glyph = COACH_GLYPHS[verdict] || "•";
-      let text = `${glyph} ${verdict}: ${last.san} — ${COACH_TIPS[verdict] || ""}`;
+      let text = `${glyph} ${verdict}: ${last.san} — ${coachVoice(verdict)}`;
       if (!best && before.uci) {
         const bestSan = sanForUci(preFen, before.uci);
         if (bestSan && bestSan !== last.san) text += ` (best ${bestSan})`;
@@ -2792,8 +2825,19 @@ async function coachTip() {
   }
   const gen = state.gen;
   const fen = chess.fen();
+  const coach = currentCoach();
+  // Second press on the same position reveals the move Stockfish likes.
+  if (state.coachBest && state.coachBest.fen === fen) {
+    const { from, to, san } = state.coachBest;
+    if (state.settings.coachArrows) state.hint = { from, to };
+    state.coachMsg = `Try ${san}. ${coach.lines.Best}`;
+    state.coachVerdict = "Best";
+    renderBoard();
+    syncCoachUI();
+    return;
+  }
   state.coachTipBusy = true;
-  state.coachMsg = "Coach is looking for a tip…";
+  state.coachMsg = `${coach.name} is looking for a hint…`;
   state.coachVerdict = "";
   syncCoachUI();
   try {
@@ -2809,18 +2853,88 @@ async function coachTip() {
       const mv = uciToMove(res.uci);
       const legal = findLegal(mv.from, mv.to, mv.promotion);
       const san = legal ? legal.san : res.uci;
-      state.hint = { from: mv.from, to: mv.to };
-      state.coachMsg = `Tip: try ${san}. Look for checks, captures and threats.`;
-      renderBoard();
+      state.coachBest = { fen, from: mv.from, to: mv.to, san };
+      state.coachMsg = `${coach.name}: ${coach.hint} Press Hint again to reveal the move.`;
     } else {
-      state.coachMsg = "No tip available for this position.";
+      state.coachMsg = "No hint available for this position.";
     }
   } catch (err) {
-    if (gen === state.gen) state.coachMsg = "Tip failed: " + (err && err.message ? err.message : "error");
+    if (gen === state.gen) state.coachMsg = "Hint failed: " + (err && err.message ? err.message : "error");
   } finally {
     state.coachTipBusy = false;
     syncCoachUI();
   }
+}
+async function coachThreat() {
+  if (state.gameOver || state.mode === "battle" || state.coachTipBusy) return;
+  if (state.mode === "puzzle" || state.mode === "learn") return;
+  const gen = state.gen;
+  const fen = chess.fen();
+  const coach = currentCoach();
+  state.coachTipBusy = true;
+  state.coachMsg = `${coach.name} is scanning for threats…`;
+  state.coachVerdict = "";
+  syncCoachUI();
+  try {
+    const ok = await ensureEngine();
+    if (gen !== state.gen || chess.fen() !== fen) return;
+    if (!ok) {
+      state.coachMsg = "Coach unavailable — Stockfish failed to load.";
+      return;
+    }
+    // Flip the side to move and ask what the opponent would like to play.
+    const parts = fen.split(" ");
+    const opp = parts[1] === "w" ? "b" : "w";
+    const threatFen = [parts[0], opp, parts[2] || "-", "-", parts[4] || "0", parts[5] || "1"].join(" ");
+    const res = await engine.bestMove(threatFen, { movetime: 400, timeoutMs: 5000 });
+    if (gen !== state.gen || chess.fen() !== fen) return;
+    if (res.uci) {
+      const mv = uciToMove(res.uci);
+      const san = sanForUci(threatFen, res.uci);
+      if (mv && state.settings.coachArrows && !state.arrows.some((a) => a.from === mv.from && a.to === mv.to && a.color === "red")) {
+        state.arrows.push({ from: mv.from, to: mv.to, color: "red" });
+      }
+      state.coachMsg = `${coach.name}: watch out — ${san} is the idea your opponent is eyeing.`;
+      renderBoard();
+    } else {
+      state.coachMsg = "No clear threat in this position.";
+    }
+  } catch (err) {
+    if (gen === state.gen) state.coachMsg = "Threat scan failed: " + (err && err.message ? err.message : "error");
+  } finally {
+    state.coachTipBusy = false;
+    syncCoachUI();
+  }
+}
+function openCoachPicker() {
+  const cur = currentCoach();
+  setOverlay(
+    `<h2>Choose your Coach</h2>
+     <p class="hint-line" style="margin-top:0">Each coach has their own look and voice. Your pick is used for live feedback, hints and Game Review.</p>
+     <div class="coach-grid">${COACHES.map(
+       (c) => `<button type="button" class="coach-opt${c.id === cur.id ? " sel" : ""}" data-coach="${escHtml(c.id)}">
+         <span class="coach-av" style="background:${c.accent}26"><img src="vendor/pieces/${c.avatar}.svg" alt=""></span>
+         <span class="coach-opt-text"><strong>${escHtml(c.name)}</strong><small>${escHtml(c.title)} — ${escHtml(c.tagline)}</small></span>
+         ${c.id === cur.id ? '<span class="pill">Current</span>' : ""}
+       </button>`
+     ).join("")}</div>
+     <div class="row"><button id="ov-close" class="primary" type="button">Done</button></div>`,
+    (modal) => {
+      modal.querySelectorAll("[data-coach]").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          state.settings.coachId = btn.dataset.coach;
+          saveSettings();
+          const coach = currentCoach();
+          state.coachVerdict = "";
+          state.coachMsg = `${coach.name} (${coach.title}) is ready — ${coach.tagline}`;
+          syncCoachUI();
+          closeOverlay();
+          setStatus(`${coach.name} is now your coach.`, "ok");
+        })
+      );
+      modal.querySelector("#ov-close").addEventListener("click", closeOverlay);
+    }
+  );
 }
 function enableCoach() {
   state.settings.coach = true;
@@ -2908,7 +3022,8 @@ async function analyseGame(gen, runId, onProgress) {
 }
 
 function showReviewModal(data) {
-  const { plies, white, black, wa, ba, coach, pts, areaPts } = data;
+  const { plies, white, black, wa, ba, coach: coachNote, pts, areaPts } = data;
+  const persona = currentCoach();
   const avg = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
   const phasePct = (arr) => arr.length ? `${Math.round(avg(arr))}%` : "–";
   const acpl = (arr) => arr.length ? Math.round(avg(arr)) : 0;
@@ -2933,7 +3048,7 @@ function showReviewModal(data) {
     `<div class="review-head"><h2>Game Review</h2><span class="review-sub">${plies.length} moves analysed</span></div>
      <div class="review-wrap">
        <div class="review-summary">${summary("White", white, wa, "w")}${summary("Black", black, ba, "b")}</div>
-       <div class="review-coach"><span class="coach-av"><img src="vendor/pieces/wN.svg" alt=""></span><p><strong>Coach:</strong> ${escHtml(coach)}</p></div>
+       <div class="review-coach"><span class="coach-av" style="background:${persona.accent}26"><img src="vendor/pieces/${persona.avatar}.svg" alt="${escHtml(persona.name)}"></span><p><strong>${escHtml(persona.name)} (${escHtml(persona.title)}):</strong> ${escHtml(coachNote)}</p></div>
        <svg class="review-spark" viewBox="0 0 100 76" preserveAspectRatio="none" role="img" aria-label="Evaluation graph"><line class="mid" x1="0" y1="38" x2="100" y2="38"/><polygon class="eval-area" points="${areaPts}"/><polyline class="eval-line" points="${pts}"/></svg>
        <div class="review-layout">
          <div class="review-board-wrap" id="review-board-wrap"></div>
@@ -3209,6 +3324,8 @@ function openSettings() {
        <div class="settings-row"><label for="set-rotate">Rotate board each move (pass &amp; play)</label><input id="set-rotate" type="checkbox" ${s.rotateOnMove ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-sound">Move sounds</label><input id="set-sound" type="checkbox" ${state.soundOn ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-autoanalyse">Auto-analysis <small class="setting-note">live eval + post-game review</small></label><input id="set-autoanalyse" type="checkbox" ${s.autoAnalyse ? "checked" : ""}></div>
+       <div class="settings-row"><label for="set-coach">Coach persona</label><select id="set-coach">${COACHES.map((c) => `<option value="${escHtml(c.id)}" ${c.id === s.coachId ? "selected" : ""}>${escHtml(c.name)} — ${escHtml(c.title)}</option>`).join("")}</select></div>
+       <div class="settings-row"><label for="set-coach-arrows">Coach arrows <small class="setting-note">hints and threat arrows on the board</small></label><input id="set-coach-arrows" type="checkbox" ${s.coachArrows ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-size">Board size <span id="set-size-val">${s.boardSize}px</span></label><input id="set-size" type="range" min="360" max="820" step="10" value="${s.boardSize}"></div>
      </div>
      <div class="row"><button id="set-reset" class="ghost">Reset defaults</button><button id="ov-close" class="primary">Done</button></div>`,
@@ -3241,6 +3358,20 @@ function openSettings() {
         if (!e.target.checked) cancelAutoAnalyse();
         else scheduleAutoAnalyse(100);
       });
+      modal.querySelector("#set-coach").addEventListener("change", (e) => {
+        state.settings.coachId = e.target.value;
+        saveSettings();
+        state.coachVerdict = "";
+        syncCoachUI();
+      });
+      modal.querySelector("#set-coach-arrows").addEventListener("change", (e) => {
+        state.settings.coachArrows = e.target.checked;
+        saveSettings();
+        if (!e.target.checked) {
+          state.hint = null;
+          renderBoard();
+        }
+      });
       const size = modal.querySelector("#set-size");
       const val = modal.querySelector("#set-size-val");
       size.addEventListener("input", () => {
@@ -3250,7 +3381,7 @@ function openSettings() {
         applySettings();
       });
       modal.querySelector("#set-reset").addEventListener("click", () => {
-        state.settings = { showCoords: true, showLegal: true, showLast: true, autoQueen: false, animate: true, boardSize: 640, focusMode: false, rotateOnMove: false, autoAnalyse: true, coach: false, timeControl: "10+0" };
+        state.settings = { showCoords: true, showLegal: true, showLast: true, autoQueen: false, animate: true, boardSize: 640, focusMode: false, rotateOnMove: false, autoAnalyse: true, coach: false, coachId: "nora", coachArrows: true, timeControl: "10+0" };
         saveSettings();
         applySettings();
         const ts = $("#time-select");
@@ -3287,11 +3418,11 @@ function openHelp() {
   setOverlay(
     `<h2>How to play</h2>
      <ol class="help-steps">
-       <li><strong>Pick a mode</strong> from the left menu: Pass &amp; Play, VS Bot, Battle, Kilo AI, Puzzles, Learn or Blindfold. Turn on <strong>Coach</strong> (or press <kbd>C</kbd>) for move-by-move Stockfish feedback.</li>
+       <li><strong>Pick a mode</strong> from the left menu: Pass &amp; Play, VS Bot, Battle, Kilo AI, Puzzles, Learn or Blindfold. Turn on <strong>Coach</strong> (or press <kbd>C</kbd>) for move-by-move Stockfish feedback — click the coach avatar (or Settings → Coach persona) to pick from five coaches, each with their own look and voice. <strong>Hint</strong> gives a nudge and reveals the move on a second press; <strong>Threat</strong> shows the move your opponent is eyeing.</li>
        <li><strong>Move a piece:</strong> tap or click it, then tap a highlighted square. You can drag pieces too.</li>
        <li><strong>Use the game buttons:</strong> New, Flip, Undo, Redo, Hint, Analyse, Review and Resign — in the right panel on desktop and the bottom bar on phones.</li>
        <li><strong>Type a move</strong> in the move box if you prefer: <code>e2e4</code> or <code>Nf3</code>, then press Play.</li>
-       <li><strong>Time control &amp; review:</strong> pick a clock preset (1+0 Bullet through 30+0 Classical) in the setup row — clocks start on the first move and increment after each move. Click any move in the list (or use Home/End/PageUp/PageDown) to preview that position without leaving the game; Live or End returns to the current board. The opening name appears in the pill bar as you play.</li>
+       <li><strong>Time control &amp; review:</strong> pick a clock preset (1+0 Bullet through 30+0 Classical) in the setup row — clocks start with the game (White's clock runs first) and increment after each move. Click any move in the list (or use Home/End/PageUp/PageDown) to preview that position without leaving the game; Live or End returns to the current board. The opening name appears in the pill bar as you play.</li>
      </ol>
      <h2 style="margin-top:1rem">${touch ? "Touch controls" : "Keyboard & mouse"}</h2>
      ${touch
@@ -3619,6 +3750,10 @@ function wireEvents() {
   }
   const coachTipBtn = $("#btn-coach-tip");
   if (coachTipBtn) coachTipBtn.addEventListener("click", coachTip);
+  const coachThreatBtn = $("#btn-coach-threat");
+  if (coachThreatBtn) coachThreatBtn.addEventListener("click", coachThreat);
+  const coachAvatarBtn = $("#coach-avatar");
+  if (coachAvatarBtn) coachAvatarBtn.addEventListener("click", openCoachPicker);
   $("#btn-new").addEventListener("click", () => {
     if (state.mode === "puzzle") startNextPuzzle();
     else if (state.mode === "learn") startNextLearn();

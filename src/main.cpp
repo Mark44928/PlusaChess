@@ -22,6 +22,7 @@
 #include "analysis.h"
 #include "bots.h"
 #include "challenges.h"
+#include "coaches.h"
 #include "openings.h"
 #include "puzzles.h"
 #include "chess.h"
@@ -153,8 +154,8 @@ const char* const kHelpText =
     "\n"
     "Overlays: j/k up/down, PgUp/PgDn scroll, Esc closes (any key\n"
     "closes help/PGN/FEN). Settings keys: [t] theme, [v] flip (Play\n"
-    "on Person), [c] side (White/Black), [o] time control; [Esc] or\n"
-    "any other key closes\n"
+    "on Person), [c] side (White/Black), [C] coach, [k] coach persona,\n"
+    "[o] time control; [Esc] or any other key closes\n"
     "\n"
     "Board colors\n"
     "  White block cursor   Yellow selected   Cyan dot target\n"
@@ -331,6 +332,8 @@ void saveLearnMask(unsigned long long v) {
 }
 int loadCoach() { return loadSettingInt("coach.txt", 0, 2); }
 void saveCoach(int v) { saveSettingInt("coach.txt", v); }
+int loadCoachIdx() { return loadSettingInt("coachpersona.txt", kDefaultCoach, kCoachCount); }
+void saveCoachIdx(int idx) { saveSettingInt("coachpersona.txt", idx); }
 
 // ── Bot persona helpers ──────────────────────────────────────────────────
 // SAN comparison ignores check/mate marks so book lines stay stable.
@@ -442,6 +445,7 @@ int main(int argc, char** argv) {
                 << "[5] puzzles - 64 tactics, mates and endgames\n"
                 << "[6] learn - 18 guided challenges (Basics, Tactics, Endgames)\n"
                 << "  C coach on/off - live Stockfish move feedback\n"
+                << "  Settings: k cycles the coach persona (Nora, Blaze, Professor Owl, Rook, Nibbles)\n"
                 << "\n"
                 << "In game:\n"
                 << "  Arrows + Enter    the easy way: select a piece, move to a marked square\n"
@@ -521,6 +525,7 @@ int main(int argc, char** argv) {
     unsigned long long learnSolved = loadLearnMask();
     // Coach: live Stockfish verdict after each human move (persisted).
     bool coachOn = loadCoach() != 0;
+    int coachIdx = loadCoachIdx();  // persona: look + voice for the verdicts
     std::string coachMsg;
     std::string statusMsg = kMenuMsg;
     std::string inputBuf;
@@ -799,7 +804,7 @@ int main(int argc, char** argv) {
         coach->busy = true;
         startHeartbeat();
         coachMsg = "Coach is reviewing the move...";
-        std::thread([coach, screenPtr = &screen, stockfishExe, job, seq] {
+        std::thread([coach, screenPtr = &screen, stockfishExe, job, seq, coachIdx] {
             std::string verdict, line;
             Stockfish ceng;
             if (stockfishExe.empty() || !ceng.start(stockfishExe)) {
@@ -838,23 +843,13 @@ int main(int argc, char** argv) {
                             matchUciMove(before.bestmove, lb.legalMoves(), bm))
                             bestSan = lb.moveToSan(bm);
                     }
-                    const char* tip = "";
-                    switch (v) {
-                        case analysis::Verdict::Best:
-                            tip = "top move, exactly what Stockfish wanted."; break;
-                        case analysis::Verdict::Excellent:
-                            tip = "nearly perfect, keeps your advantage."; break;
-                        case analysis::Verdict::Good:
-                            tip = "solid, though there was something sharper."; break;
-                        case analysis::Verdict::Inaccuracy:
-                            tip = "slightly loose - check the best move."; break;
-                        case analysis::Verdict::Mistake:
-                            tip = "gives away ground - check checks, captures, threats."; break;
-                        case analysis::Verdict::Blunder:
-                            tip = "big swing - slow down and look for forcing replies."; break;
-                    }
+                    // Persona voice: verdict order matches coachVerdictLine's
+                    // index contract (Best .. Blunder).
+                    const CoachPersona& persona = coachAt(coachIdx);
+                    const int vIdx = static_cast<int>(v);
                     line = std::string(analysis::verdictGlyph(v)) + " " + verdict +
-                           " " + job.playedSan + " - " + tip;
+                           " " + job.playedSan + " - " +
+                           coachVerdictLine(persona, vIdx);
                     if (!bestSan.empty() && bestSan != job.playedSan)
                         line += " (best " + bestSan + ")";
                 }
@@ -1941,6 +1936,9 @@ int main(int argc, char** argv) {
                                   "  vs the bot / Blindfold"));
             slines.push_back(text("  [C]  Coach        " + pad(coachOn ? "on" : "off", 8) +
                                   "  live Stockfish move feedback"));
+            slines.push_back(text("  [k]  Coach persona " +
+                                  pad(coachAt(coachIdx).name, 8) + "  " +
+                                  coachAt(coachIdx).title));
             slines.push_back(text("  [o]  Time control " +
                                   pad(timeControlAt(timeIdx).label, 8) +
                                   "  clock (Play on Person / vs Bot)"));
@@ -2363,7 +2361,9 @@ int main(int argc, char** argv) {
             Elements foot = {statusLine};
             if (!botChat.empty()) foot.push_back(text("  " + botChat) | dim);
             if (coachOn || !coachMsg.empty()) {
-                Element cl = text(truncText("  Coach: " + coachMsg, 78));
+                Element cl = text(truncText("  " + std::string(coachAt(coachIdx).name) + ": " +
+                                                coachMsg,
+                                            78));
                 if (coachMsg.rfind("??", 0) == 0 || coachMsg.rfind("?", 0) == 0 ||
                     coachMsg.find("Blunder") != std::string::npos ||
                     coachMsg.find("Mistake") != std::string::npos)
@@ -2824,6 +2824,11 @@ int main(int argc, char** argv) {
                     coachOn = !coachOn;
                     saveCoach(coachOn ? 1 : 0);
                     if (!coachOn) coachMsg.clear();
+                    return true;
+                }
+                if (event == Event::Character('k')) {
+                    coachIdx = (coachIdx + 1) % kCoachCount;
+                    saveCoachIdx(coachIdx);
                     return true;
                 }
                 if (event == Event::Character('o')) {
