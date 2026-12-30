@@ -2360,7 +2360,7 @@ int main(int argc, char** argv) {
                       dim;
             Elements foot = {statusLine};
             if (!botChat.empty()) foot.push_back(text("  " + botChat) | dim);
-            if (coachOn || !coachMsg.empty()) {
+            if ((coachOn || !coachMsg.empty()) && mode != Mode::Battle) {
                 Element cl = text(truncText("  " + std::string(coachAt(coachIdx).name) + ": " +
                                                 coachMsg,
                                             78));

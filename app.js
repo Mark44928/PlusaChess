@@ -1280,6 +1280,7 @@ function renderStatus() {
   const learnMode = state.mode === "learn";
   document.body.classList.toggle("puzzle-mode", puzzleMode);
   document.body.classList.toggle("learn-mode", learnMode);
+  document.body.classList.toggle("battle-mode", state.mode === "battle");
   const mobileNew = $('#mobile-bar button[data-proxy="#btn-new"]');
   if (mobileNew) {
     const label = mobileNew.querySelector("span");

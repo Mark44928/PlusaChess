@@ -238,6 +238,9 @@ body.learn-mode #btn-review2,
 body.learn-mode #btn-nav-review,
 body.learn-mode #mobile-bar button[data-proxy="#btn-redo"],
 body.learn-mode #mobile-bar button[data-proxy="#btn-resign"]{display:none}
+/* Battle mode is bot-vs-bot: the coach panel and nav shortcut don't apply. */
+body.battle-mode #coach-panel,
+body.battle-mode #btn-nav-coach{display:none}
 .move-list{display:grid;grid-template-columns:40px minmax(0,1fr) minmax(0,1fr);align-content:start;min-height:112px;max-height:236px;overflow-y:auto;border-radius:5px;background:#2a2826;font-size:13.5px;scrollbar-width:thin}
 .move-list > *{display:flex;align-items:center;min-height:28px;padding:4px 8px;background:rgba(255,255,255,.035)}
 .move-list > *:nth-child(6n+4),.move-list > *:nth-child(6n+5),.move-list > *:nth-child(6n+6){background:transparent}
