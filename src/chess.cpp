@@ -506,7 +506,8 @@ std::string buildPgn(const std::vector<std::string>& sans,
                      Side firstSide,
                      int firstFullmove,
                      const std::string& whiteName,
-                     const std::string& blackName) {
+                     const std::string& blackName,
+                     const std::string& opening) {
     std::ostringstream os;
     std::time_t t = std::time(nullptr);
     std::tm* lt = std::localtime(&t);
@@ -522,7 +523,9 @@ std::string buildPgn(const std::vector<std::string>& sans,
        << "[Round \"-\"]\n"
        << "[White \"" << whiteName << "\"]\n"
        << "[Black \"" << blackName << "\"]\n"
-       << "[Result \"" << resultTag << "\"]\n\n";
+       << "[Result \"" << resultTag << "\"]\n";
+    if (!opening.empty()) os << "[Opening \"" << opening << "\"]\n";
+    os << "\n";
     // Movetext: standard PGN pairs a White move with Black's reply on one
     // numbered item ("1. e4 e5"). A Black move that starts a segment (a game
     // beginning with Black to move, loaded from a FEN) carries "N..." using

@@ -138,6 +138,7 @@ std::string buildPgn(const std::vector<std::string>& sans,
                      Side firstSide,
                      int firstFullmove,
                      const std::string& whiteName,
-                     const std::string& blackName);
+                     const std::string& blackName,
+                     const std::string& opening = "");
 
 }  // namespace plusachess

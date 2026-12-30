@@ -78,7 +78,9 @@ cat > "$TMPDIR/chess_test.cpp" << 'EOF'
 #include "challenges.h"
 #include "chess.h"
 #include "llm.h"
+#include "openings.h"
 #include "puzzles.h"
+#include "timecontrol.h"
 #include "uci.h"
 using namespace plusachess;
 using namespace plusachess::llm;
@@ -600,6 +602,27 @@ int main(int, char** argv) {
         assert(coachLine(summarize(clean), clean) == "100% vs 100% accuracy - clean game");
     }
 
+    // Opening recognition: longest SAN prefix wins, marks ignored, empty ok.
+    assert(openingName({}) == "");
+    assert(openingName({"e4"}) == "King's Pawn Opening");
+    assert(openingName({"e4", "e5", "Nf3", "Nc6", "Bb5"}) == "Ruy Lopez");
+    assert(openingName({"e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O", "Be7"}) ==
+           "Ruy Lopez: Closed");
+    assert(openingName({"e4", "c5", "Nf3", "d6", "d4", "cxd4", "Nxd4", "Nf6", "Nc3", "a6"}) ==
+           "Sicilian Defense: Najdorf Variation");
+    assert(openingName({"d4", "d5", "c4", "e6", "Nc3", "Nf6", "Bg5"}) ==
+           "Queen's Gambit Declined: Orthodox Defense");
+    // PGN Opening tag is optional and only emitted when provided.
+    const std::string pgnOpen = buildPgn({"e4", "e5"}, "*", Side::White, 1, "A", "B",
+                                         "Open Game");
+    assert(pgnOpen.find("[Opening \"Open Game\"]") != std::string::npos);
+    assert(buildPgn({"e4"}, "*", Side::White, 1, "A", "B").find("[Opening") ==
+           std::string::npos);
+    // Time control presets: 10 presets, default 10+0 at index 6.
+    assert(timeControlCount() == 10);
+    assert(timeControlAt(kDefaultTimeControl).baseSec == 600);
+    assert(std::string(timeControlAt(3).label) == "3+2");
+    assert(timeControlAt(-1).baseSec == timeControlAt(9).baseSec);
     std::cout << "chess module OK\n";
     return 0;
 }
@@ -763,6 +786,74 @@ EOF
         pass=$((pass+1))
     else
         echo "FAIL: Learn challenges mirror (challenges.h vs data.js)"
+        fail=$((fail+1))
+    fi
+else
+    pass=$((pass+1))  # skipped: no node
+fi
+
+# Openings + time controls: data.js/app.js mirrors of the C++ headers.
+if command -v node >/dev/null 2>&1; then
+cat > "$TMPDIR/check_overhaul_mirror.mjs" << 'EOF'
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+const root = process.argv[2];
+const { OPENINGS } = await import(pathToFileURL(path.join(root, "data.js")).href);
+const openSrc = fs.readFileSync(path.join(root, "src/openings.h"), "utf8");
+const header = [...openSrc.matchAll(/\{"([^"]*)",\s*"([^"]*)"\}/g)].map((m) => [m[1], m[2]]);
+if (JSON.stringify(header) !== JSON.stringify(OPENINGS)) {
+  console.error(`OPENINGS mirror mismatch: header=${header.length} data=${OPENINGS.length}`);
+  process.exit(1);
+}
+const tcSrc = fs.readFileSync(path.join(root, "src/timecontrol.h"), "utf8");
+const tcHeader = [...tcSrc.matchAll(/\{"([^"]*)",\s*(\d+),\s*(\d+)\}/g)].map((m) => ({
+  label: m[1], base: Number(m[2]), inc: Number(m[3]),
+}));
+const appSrc = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const tcWeb = [...appSrc.matchAll(/\{\s*id:\s*"([^"]+)",\s*label:\s*"([^"]+)",\s*base:\s*(\d+),\s*inc:\s*(\d+)\s*\}/g)].map((m) => ({
+  id: m[1], label: m[2], base: Number(m[3]), inc: Number(m[4]),
+}));
+if (tcHeader.length !== 10 || tcWeb.length !== 10) {
+  console.error(`time control counts differ: header=${tcHeader.length} web=${tcWeb.length}`);
+  process.exit(1);
+}
+for (let i = 0; i < tcHeader.length; i++) {
+  const h = tcHeader[i], w = tcWeb[i];
+  if (h.label.toLowerCase() !== w.id.toLowerCase() || h.base !== w.base || h.inc !== w.inc || !w.label.startsWith(h.label)) {
+    console.error(`time control ${i} mismatch: ${JSON.stringify(h)} vs ${JSON.stringify(w)}`);
+    process.exit(1);
+  }
+}
+// The TUI default index must point at 10+0, matching web defaults.
+const def = Number((tcSrc.match(/kDefaultTimeControl\s*=\s*(\d+)/) || [])[1]);
+if (tcHeader[def].label !== "10+0") {
+  console.error("kDefaultTimeControl does not point at 10+0");
+  process.exit(1);
+}
+if (!/openingNameFor/.test(appSrc) || !/function formatClock/.test(appSrc)) {
+  console.error("app.js missing opening/clock helpers");
+  process.exit(1);
+}
+// Opening longest-prefix helper agrees with the C++ semantics.
+const norm = (s) => String(s || "").replace(/[+#!?]/g, "");
+function openingFor(sans) {
+  const played = sans.map(norm);
+  let best = "", bestLen = 0;
+  for (const [moves, name] of OPENINGS) {
+    const toks = moves.split(" ");
+    if (toks.length > played.length || toks.length < bestLen) continue;
+    if (toks.every((t, i) => t === played[i])) { bestLen = toks.length; best = name; }
+  }
+  return best;
+}
+if (openingFor(["e4", "e5", "Nf3", "Nc6", "Bb5"]) !== "Ruy Lopez") process.exit(1);
+if (openingFor(["e4+"]) !== "King's Pawn Opening") process.exit(1);
+EOF
+    if node "$TMPDIR/check_overhaul_mirror.mjs" "$(cd "$(dirname "$0")/.." && pwd)" 2>/dev/null; then
+        pass=$((pass+1))
+    else
+        echo "FAIL: openings/time-controls mirror (headers vs data.js/app.js)"
         fail=$((fail+1))
     fi
 else

@@ -1,5 +1,5 @@
 import { Chess } from "./vendor/chess.js";
-import { BOTS, PUZZLES, CHALLENGES } from "./data.js";
+import { BOTS, PUZZLES, CHALLENGES, OPENINGS } from "./data.js";
 import { Stockfish } from "./engine.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -32,8 +32,26 @@ const KILO_BASE = "https://ai-gateway.kilo.ai/api/v1";
 const KILO_CACHE = "plusachess_kilo_models";
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const THEMES = ["green", "blue", "purple", "wood", "ocean", "slate", "night"];
+const TIME_CONTROLS = [
+  { id: "off", label: "Off (untimed)", base: 0, inc: 0 },
+  { id: "1+0", label: "1+0 Bullet", base: 60, inc: 0 },
+  { id: "3+0", label: "3+0 Blitz", base: 180, inc: 0 },
+  { id: "3+2", label: "3+2 Blitz", base: 180, inc: 2 },
+  { id: "5+0", label: "5+0 Blitz", base: 300, inc: 0 },
+  { id: "5+3", label: "5+3 Blitz", base: 300, inc: 3 },
+  { id: "10+0", label: "10+0 Rapid", base: 600, inc: 0 },
+  { id: "10+5", label: "10+5 Rapid", base: 600, inc: 5 },
+  { id: "15+10", label: "15+10 Rapid", base: 900, inc: 10 },
+  { id: "30+0", label: "30+0 Classical", base: 1800, inc: 0 },
+];
+const CLOCK_MODES = new Set(["pvp", "bot", "blind", "kilo"]);
+function timeControlById(id) {
+  return TIME_CONTROLS.find((t) => t.id === id) || TIME_CONTROLS.find((t) => t.id === "10+0") || TIME_CONTROLS[0];
+}
+const EMPTY_CLOCKS = () => ({ w: 0, b: 0, inc: 0, base: 0, running: false, last: 0 });
 
 const chess = new Chess();
+const viewChess = new Chess();
 const engine = new Stockfish();
 let engineStatus = "loading";
 let engineFailedAt = 0;
@@ -83,6 +101,9 @@ const state = {
   reviewCache: null,
   autoTimer: 0,
   autoToken: 0,
+  viewPly: null,
+  clocks: EMPTY_CLOCKS(),
+  clockTimer: 0,
   settings: loadSettings(),
 };
 
@@ -98,6 +119,7 @@ function loadSettings() {
     rotateOnMove: false,
     autoAnalyse: true,
     coach: false,
+    timeControl: "10+0",
   };
   try {
     const raw = JSON.parse(localStorage.getItem("plusachess_settings") || "null");
@@ -113,6 +135,7 @@ function loadSettings() {
       rotateOnMove: raw.rotateOnMove === true,
       autoAnalyse: raw.autoAnalyse !== false,
       coach: raw.coach === true,
+      timeControl: TIME_CONTROLS.some((t) => t.id === raw.timeControl) ? raw.timeControl : "10+0",
     };
   } catch {
     return defaults;
@@ -141,6 +164,165 @@ function applySettings() {
   }
 }
 
+// ── clocks & history browsing ────────────────────────────────────────────
+function formatClock(ms) {
+  const clamped = Math.max(0, ms);
+  const totalSec = Math.floor(clamped / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  if (clamped <= 9999) {
+    const tenth = Math.floor((clamped % 1000) / 100);
+    return `${m}:${String(s).padStart(2, "0")}.${tenth}`;
+  }
+  if (m >= 60) return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function stopClock(reset = false) {
+  if (state.clockTimer) {
+    clearInterval(state.clockTimer);
+    state.clockTimer = 0;
+  }
+  if (state.clocks) state.clocks.running = false;
+  if (reset) state.clocks = EMPTY_CLOCKS();
+}
+
+function startClockTimer() {
+  if (state.clockTimer) clearInterval(state.clockTimer);
+  if (!state.clocks || !state.clocks.base) return;
+  state.clocks.running = true;
+  state.clocks.last = performance.now();
+  state.clockTimer = setInterval(clockTick, 100);
+}
+
+function initClocks() {
+  stopClock(true);
+  const tc = timeControlById(state.settings.timeControl);
+  if (!CLOCK_MODES.has(state.mode) || !tc.base || state.gameOver) {
+    renderClocks();
+    return;
+  }
+  state.clocks = {
+    w: tc.base * 1000,
+    b: tc.base * 1000,
+    inc: tc.inc * 1000,
+    base: tc.base * 1000,
+    running: true,
+    last: performance.now(),
+  };
+  state.clockTimer = setInterval(clockTick, 100);
+  renderClocks();
+}
+
+function clockTick() {
+  const c = state.clocks;
+  if (!c || !c.running || state.gameOver || !CLOCK_MODES.has(state.mode)) return;
+  const now = performance.now();
+  if ($("#overlay").classList.contains("show")) {
+    c.last = now;  // pause while a dialog (welcome/settings/review) is open
+    return;
+  }
+  let dt = now - (c.last || now);
+  c.last = now;
+  if (!Number.isFinite(dt) || dt < 0) dt = 0;
+  dt = Math.min(dt, 2000); // hidden-tab intervals stay fair instead of flagging instantly
+  const turn = chess.turn();
+  c[turn] -= dt;
+  if (c[turn] <= 0) {
+    c[turn] = 0;
+    const loser = turn === "w" ? "White" : "Black";
+    const winner = turn === "w" ? "Black" : "White";
+    stopClock();
+    finishGame(`${winner} wins on time`, `${loser} ran out of time.`);
+    return;
+  }
+  renderClocks();
+}
+
+function renderClocks() {
+  const c = state.clocks;
+  const tc = timeControlById(state.settings.timeControl);
+  const show = !!(c && c.base > 0 && CLOCK_MODES.has(state.mode));
+  const topColor = state.orientation === "w" ? "b" : "w";
+  const bottomColor = state.orientation === "w" ? "w" : "b";
+  const paint = (sel, color) => {
+    const el = $(sel);
+    if (!el) return;
+    el.classList.toggle("show", show);
+    if (!show) return;
+    const ms = Math.max(0, c[color] || 0);
+    el.textContent = formatClock(ms);
+    el.classList.toggle("active", !!c.running && !state.gameOver && chess.turn() === color);
+    el.classList.toggle("low", ms <= 30000);
+    el.title = `${color === "w" ? "White" : "Black"} clock · ${tc.label}`;
+  };
+  paint("#clock-top", topColor);
+  paint("#clock-bottom", bottomColor);
+}
+
+function addClockIncrement(color) {
+  const c = state.clocks;
+  if (!c || !c.running || !c.inc) return;
+  c[color] += c.inc;
+}
+
+function shownBoard() {
+  return state.viewPly !== null ? viewChess : chess;
+}
+
+function syncPreviewBoard() {
+  if (state.viewPly === null) return;
+  const hist = chess.history({ verbose: true });
+  state.viewPly = Math.max(0, Math.min(hist.length - 1, state.viewPly));
+  try {
+    viewChess.load(state.startFen || START_FEN);
+    for (let i = 0; i < state.viewPly; i++) {
+      const m = hist[i];
+      const promo = m.promotion || undefined;
+      viewChess.move({ from: m.from, to: m.to, ...(promo ? { promotion: promo } : {}) });
+    }
+  } catch {
+    state.viewPly = null;
+  }
+}
+
+function goToPly(ply) {
+  const hist = chess.history();
+  if (!hist.length) {
+    state.viewPly = null;
+    renderBoard();
+    return;
+  }
+  if (ply === null || ply >= hist.length) {
+    state.viewPly = null;
+    state.selected = null;
+    renderBoard();
+    renderStatus();
+    return;
+  }
+  state.viewPly = Math.max(0, Math.min(hist.length - 1, ply));
+  state.selected = null;
+  syncPreviewBoard();
+  if (state.viewPly === null) {
+    renderBoard();
+    return;
+  }
+  renderBoard();
+  setStatus(
+    `Reviewing move ${state.viewPly} of ${hist.length}${state.viewPly === 0 ? " (start position)" : ""} — press End or Live to return.`,
+    "warn"
+  );
+}
+
+function stepPly(delta) {
+  const hist = chess.history();
+  if (!hist.length) return;
+  const cur = state.viewPly === null ? hist.length : state.viewPly;
+  const next = cur + delta;
+  if (next >= hist.length) goToPly(null);
+  else goToPly(Math.max(0, next));
+}
+
 engine.onError = () => {
   engineStatus = "error";
   engineFailedAt = Date.now();
@@ -160,17 +342,26 @@ function playSound(kind) {
     soundCtx = soundCtx || new Ctor();
     if (soundCtx.state === "suspended") soundCtx.resume();
     const t = soundCtx.currentTime;
+    const tones = {
+      move: { freq: 320, wave: "triangle", dur: 0.13, vol: 0.05, endMul: 0.78 },
+      capture: { freq: 190, wave: "sawtooth", dur: 0.14, vol: 0.055, endMul: 0.72 },
+      castle: { freq: 260, wave: "triangle", dur: 0.18, vol: 0.05, endMul: 1.18 },
+      promote: { freq: 420, wave: "triangle", dur: 0.2, vol: 0.055, endMul: 1.35 },
+      check: { freq: 540, wave: "triangle", dur: 0.15, vol: 0.055, endMul: 0.86 },
+      end: { freq: 250, wave: "triangle", dur: 0.32, vol: 0.06, endMul: 0.55 },
+      illegal: { freq: 150, wave: "square", dur: 0.12, vol: 0.035, endMul: 0.8 },
+    };
+    const spec = tones[kind] || tones.move;
     const osc = soundCtx.createOscillator();
     const gain = soundCtx.createGain();
-    const freq = kind === "capture" ? 190 : kind === "check" ? 540 : kind === "end" ? 250 : 320;
-    osc.type = kind === "capture" ? "sawtooth" : "triangle";
-    osc.frequency.setValueAtTime(freq, t);
-    osc.frequency.exponentialRampToValueAtTime(freq * 0.78, t + 0.085);
-    gain.gain.setValueAtTime(0.05, t);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+    osc.type = spec.wave;
+    osc.frequency.setValueAtTime(spec.freq, t);
+    osc.frequency.exponentialRampToValueAtTime(spec.freq * spec.endMul, t + spec.dur * 0.65);
+    gain.gain.setValueAtTime(spec.vol, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + spec.dur);
     osc.connect(gain).connect(soundCtx.destination);
     osc.start(t);
-    osc.stop(t + 0.14);
+    osc.stop(t + spec.dur + 0.01);
   } catch {
     /* audio unavailable */
   }
@@ -391,6 +582,25 @@ function findLegal(from, to, promotion) {
 // matches its prefix, so its signature gambit actually happens — otherwise it
 // falls back to its declared Stockfish rating.
 const normSan = (s) => String(s || "").replace(/[+#!?]/g, "");
+const OPENING_BOOK = OPENINGS.map(([moves, name]) => ({ toks: moves.split(" "), name }));
+function openingNameFor(sans) {
+  if (!sans || !sans.length) return "";
+  const played = sans.map(normSan);
+  let best = "";
+  let bestLen = 0;
+  for (const e of OPENING_BOOK) {
+    if (e.toks.length > played.length || e.toks.length < bestLen) continue;
+    let ok = true;
+    for (let i = 0; i < e.toks.length; i++) {
+      if (e.toks[i] !== played[i]) { ok = false; break; }
+    }
+    if (ok) { bestLen = e.toks.length; best = e.name; }
+  }
+  return best;
+}
+function currentOpening() {
+  return openingNameFor(chess.history());
+}
 const BOT_BOOKS = {
   Anny: { w: [["d4", "*", "c4"]] },
   Ritty: { w: [["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "h6", "Nxf7"]] },
@@ -838,30 +1048,37 @@ function renderArrows() {
 
 function renderBoard() {
   const board = $("#board");
+  const previewing = state.viewPly !== null;
+  const b = shownBoard();
   const hidePieces = state.mode === "blind" && !state.gameOver;
   $("#board-wrap").classList.toggle("hidden-mode", hidePieces);
+  $("#board-wrap").classList.toggle("previewing", previewing);
   const evalbar = $("#evalbar");
   if (evalbar) evalbar.classList.toggle("flipped", state.orientation === "b");
   // legal targets from selected piece
   let targets = [];
-  if (state.selected) {
-    targets = chess.moves({ verbose: true }).filter((m) => m.from === state.selected);
+  if (state.selected && !previewing) {
+    targets = b.moves({ verbose: true }).filter((m) => m.from === state.selected);
   }
-  const checkedKing = chess.inCheck() ? findKing(chess.turn()) : null;
+  const checkedKing = b.inCheck() ? findKing(b.turn(), b) : null;
+  const hist = chess.history({ verbose: true });
+  const shownLast = previewing
+    ? (state.viewPly > 0 ? { from: hist[state.viewPly - 1].from, to: hist[state.viewPly - 1].to } : null)
+    : state.lastMove;
   const rows = state.orientation === "w" ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const cols = state.orientation === "w" ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
   board.innerHTML = "";
   for (const r of rows) {
     for (const c of cols) {
       const sq = FILES[c] + (r + 1);
-      const piece = chess.get(sq);
+      const piece = b.get(sq);
       const div = document.createElement("div");
       div.className = "sq " + ((r + c) % 2 === 0 ? "dark" : "light");
       div.dataset.square = sq;
       div.setAttribute("role", "gridcell");
       div.setAttribute("aria-label", sq + (piece ? ` ${piece.color === "w" ? "white" : "black"} ${piece.type}` : ""));
       if (!hidePieces) {
-        if (state.settings.showLast && state.lastMove && (state.lastMove.from === sq || state.lastMove.to === sq)) div.classList.add("last");
+        if (state.settings.showLast && shownLast && (shownLast.from === sq || shownLast.to === sq)) div.classList.add("last");
         if (state.selected === sq) div.classList.add("sel");
         const target = targets.find((m) => m.to === sq);
         if (target) {
@@ -871,7 +1088,7 @@ function renderBoard() {
           }
         }
         if (checkedKing === sq) div.classList.add("check");
-        if (state.hint && (state.hint.from === sq || state.hint.to === sq)) div.classList.add("hint");
+        if (!previewing && state.hint && (state.hint.from === sq || state.hint.to === sq)) div.classList.add("hint");
         if (state.highlights.has(sq)) div.classList.add("annot");
       }
       if (piece) {
@@ -904,6 +1121,7 @@ function renderBoard() {
   renderStatus();
   updatePlayerBars();
   renderArrows();
+  renderClocks();
   if (hidePieces) $("#board-arrows").innerHTML = "";
 }
 
@@ -930,9 +1148,11 @@ function sideLabel(color) {
 
 function updatePlayerBars() {
   // Use move history's captured field so promotions never look like captures.
+  const previewing = state.viewPly !== null;
+  const b = shownBoard();
   const captured = { w: [], b: [] };
   const values = { w: 0, b: 0 };
-  for (const m of chess.history({ verbose: true })) {
+  for (const m of b.history({ verbose: true })) {
     if (!m.captured) continue;
     const by = m.color;
     const victim = by === "w" ? "b" : "w";
@@ -947,9 +1167,12 @@ function updatePlayerBars() {
     const label = sideLabel(color);
     const [who, ...rest] = label.split(" · ");
     bar.querySelector(".who").textContent = who;
-    const meta = [rest.join(" · "), state.gameOver ? "" : chess.turn() === color ? "to move" : ""].filter(Boolean).join(" · ");
+    const meta = [
+      rest.join(" · "),
+      previewing ? "reviewing" : state.gameOver ? "" : b.turn() === color ? "to move" : "",
+    ].filter(Boolean).join(" · ");
     bar.querySelector(".meta").textContent = meta;
-    bar.classList.toggle("active", !state.gameOver && chess.turn() === color);
+    bar.classList.toggle("active", !previewing && !state.gameOver && b.turn() === color);
     const cap = top ? $("#captured-top") : $("#captured-bottom");
     const diff = values[color] - values[color === "w" ? "b" : "w"];
     cap.innerHTML =
@@ -958,13 +1181,14 @@ function updatePlayerBars() {
   };
   fill(topColor, true);
   fill(bottomColor, false);
+  renderClocks();
 }
 
-function findKing(color) {
+function findKing(color, board = chess) {
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
       const sq = FILES[c] + (r + 1);
-      const p = chess.get(sq);
+      const p = board.get(sq);
       if (p && p.type === "k" && p.color === color) return sq;
     }
   }
@@ -972,31 +1196,69 @@ function findKing(color) {
 }
 
 function renderMoves() {
-  const hist = chess.history();
+  const hist = chess.history({ verbose: true });
+  const sans = hist.map((m) => m.san);
   const box = $("#moves");
   box.innerHTML = "";
-  if (!hist.length) {
+  const reviewed = state.reviewCache && state.reviewCache.key === reviewKey() ? state.reviewCache.data : null;
+  const displayedPly = state.viewPly === null ? hist.length - 1 : state.viewPly - 1;
+  if (!sans.length) {
     const empty = document.createElement("span");
     empty.className = "empty";
     empty.textContent = "No moves yet — click or drag a piece to start.";
     box.appendChild(empty);
     return;
   }
-  for (let i = 0; i < hist.length; i += 2) {
+  const makePly = (i) => {
+    if (i >= sans.length) {
+      const filler = document.createElement("span");
+      filler.className = "ply";
+      return filler;
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ply" + (i === displayedPly ? " cur" : "");
+    btn.dataset.ply = String(i);
+    btn.title = `View position after ${sans[i]} (${i % 2 === 0 ? "White" : "Black"})`;
+    btn.setAttribute("aria-label", `View move ${i + 1}: ${sans[i]}`);
+    const label = document.createElement("span");
+    label.textContent = sans[i];
+    btn.appendChild(label);
+    if (reviewed && reviewed.plies && reviewed.plies[i]) {
+      const p = reviewed.plies[i];
+      const glyph = COACH_GLYPHS[p.verdict];
+      if (glyph) {
+        const v = document.createElement("i");
+        v.className = "mv-verdict " + p.verdict.toLowerCase();
+        v.textContent = glyph;
+        v.title = p.verdict;
+        btn.appendChild(v);
+      }
+    }
+    btn.addEventListener("click", () => {
+      goToPly(i + 1 >= sans.length ? null : i + 1);
+    });
+    return btn;
+  };
+  for (let i = 0; i < sans.length; i += 2) {
     const num = document.createElement("span");
     num.className = "num";
     num.textContent = `${i / 2 + 1}.`;
     box.appendChild(num);
-    const w = document.createElement("span");
-    w.className = "ply" + (i === hist.length - 1 ? " cur" : "");
-    w.textContent = hist[i] || "";
-    box.appendChild(w);
-    const b = document.createElement("span");
-    b.className = "ply" + (i + 1 === hist.length - 1 ? " cur" : "");
-    b.textContent = hist[i + 1] || "";
-    box.appendChild(b);
+    box.appendChild(makePly(i));
+    box.appendChild(makePly(i + 1));
   }
-  box.scrollTop = box.scrollHeight;
+  const cur = box.querySelector(".ply.cur");
+  if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest" });
+  const nav = $("#move-nav");
+  if (nav) {
+    nav.querySelectorAll("button").forEach((btn) => {
+      const action = btn.dataset.moveNav;
+      if (action === "first") btn.disabled = false;
+      else if (action === "prev") btn.disabled = state.viewPly === 0;
+      else if (action === "next" || action === "live" || action === "last") btn.disabled = state.viewPly === null;
+    });
+  }
 }
 
 function renderStatus() {
@@ -1027,6 +1289,12 @@ function renderStatus() {
   const panelTitle = $("#panel-title");
   if (panelTitle) panelTitle.textContent = modeName === "Pass & Play" ? "Game" : modeName;
   $("#turn-pill").textContent = state.gameOver ? "Game over" : `${turn} to move`;
+  const opening = currentOpening();
+  const openingPill = $("#opening-pill");
+  if (openingPill) {
+    openingPill.textContent = opening ? `Opening: ${opening}` : "";
+    openingPill.style.display = opening ? "inline-flex" : "none";
+  }
   const botText = botNameFor(state.mode);
   $("#bot-pill").textContent = botText;
   $("#bot-pill").style.display = botText ? "inline-flex" : "none";
@@ -1034,6 +1302,7 @@ function renderStatus() {
     const el = $(id);
     if (el) el.style.display = on ? "flex" : "none";
   };
+  showRow("#time-row", CLOCK_MODES.has(state.mode));
   showRow("#bot-row", state.mode === "bot" || state.mode === "blind");
   showRow("#battle-row", state.mode === "battle");
   showRow("#puzzle-row", state.mode === "puzzle");
@@ -1053,7 +1322,10 @@ function renderStatus() {
     if (info) info.textContent = `${c ? c.track : ""} · ${state.learnSolved.has(state.learnIdx) ? "solved" : "unsolved"} · ${state.learnSolved.size}/${CHALLENGES.length} solved`;
   }
   if (!state.gameOver) {
-    if (state.mode === "battle" && !state.battleRunning) {
+    if (state.viewPly !== null) {
+      const total = chess.history().length;
+      setStatus(`Reviewing move ${state.viewPly} of ${total} — press End or click Live to return.`, "warn");
+    } else if (state.mode === "battle" && !state.battleRunning) {
       setStatus("Battle: pick two opponents and press Start battle.", "warn");
     } else if (chess.inCheck()) {
       setStatus(`${turn} is in check!`, "warn");
@@ -1197,6 +1469,7 @@ function finishGame(title, detail) {
   state.gameOver = true;
   state.busy = false;
   state.battleRunning = false;
+  stopClock();
   renderAll();
   setStatus(title, title.includes("wins") ? "ok" : "warn");
   // final bot chat line
@@ -1300,10 +1573,24 @@ async function runAutoAnalyse(gen, token) {
 function afterMove(byHuman) {
   state.selected = null;
   state.hint = null;
+  state.viewPly = null;
   clearAnnotations();
   const hist = chess.history({ verbose: true });
   const last = hist[hist.length - 1];
-  playSound(chess.isCheckmate() || chess.isDraw() ? "end" : chess.inCheck() ? "check" : last && last.captured ? "capture" : "move");
+  const castle = last && (last.flags.includes("k") || last.flags.includes("q"));
+  playSound(
+    chess.isCheckmate() || chess.isDraw()
+      ? "end"
+      : chess.inCheck()
+      ? "check"
+      : last && last.promotion
+      ? "promote"
+      : castle
+      ? "castle"
+      : last && last.captured
+      ? "capture"
+      : "move"
+  );
   resetAnalysis(state.settings.autoAnalyse ? "Evaluating position…" : "Position changed — press Analyse for a fresh evaluation.");
   if (state.mode === "pvp" && state.settings.rotateOnMove && !chess.isGameOver()) {
     state.orientation = chess.turn();
@@ -1395,6 +1682,8 @@ function applyUci(uci) {
     if (!m) return false;
     state.lastMove = { from: m.from, to: m.to };
     state.redo = [];
+    state.viewPly = null;
+    addClockIncrement(m.color);
     return true;
   } catch {
     return false;
@@ -1413,6 +1702,7 @@ function applyAndAfter(moveObj, byHuman = true) {
       state.selected = null;
       renderBoard();
       setStatus(state.mode === "learn" ? "Not the move — use Hint for a nudge." : "Not the solution move — try again.", "err");
+      playSound("illegal");
       return false;
     }
   }
@@ -1421,6 +1711,8 @@ function applyAndAfter(moveObj, byHuman = true) {
     if (!m) return false;
     state.lastMove = { from: m.from, to: m.to };
     state.redo = [];
+    state.viewPly = null;
+    addClockIncrement(m.color);
     if (state.mode === "puzzle" && byHuman) state.puzzleStep += 1;
     if (state.mode === "learn" && byHuman) state.learnStep += 1;
     if (state.mode === "puzzle") savePuzzleSession();
@@ -1448,6 +1740,10 @@ function tryMoveTo(from, to) {
 }
 
 function onSquareClick(sq) {
+  if (state.viewPly !== null) {
+    setStatus("Reviewing history — press End or click Live to return.", "warn");
+    return;
+  }
   if (state.arrows.length || state.highlights.size) {
     clearAnnotations();
     renderBoard();
@@ -1496,7 +1792,7 @@ function onBoardPointerDown(e) {
     window.addEventListener("pointerup", onAnnotUp, { once: true });
     return;
   }
-  if (e.button !== 0 || !isHumanTurn() || state.mode === "blind" || drag) return;
+  if (e.button !== 0 || state.viewPly !== null || !isHumanTurn() || state.mode === "blind" || drag) return;
   const piece = chess.get(square);
   if (!piece || piece.color !== chess.turn()) return;
   drag = { from: square, startX: e.clientX, startY: e.clientY, moved: false, ghost: null };
@@ -1610,6 +1906,10 @@ function submitTypedMove() {
     setStatus("Game over — start a new game.", "warn");
     return;
   }
+  if (state.viewPly !== null) {
+    setStatus("Reviewing history — press End or click Live to return.", "warn");
+    return;
+  }
   if (state.mode === "battle") {
     setStatus("Battle mode is bot vs bot — use Start battle.", "warn");
     return;
@@ -1709,6 +2009,8 @@ function startPuzzle(idx, resume = true) {
   state.redo = [];
   state.blind = false;
   state.orientation = "w";
+  stopClock(true);
+  state.viewPly = null;
   clearAnnotations();
   clearTimeout(state.chatTimer);
   setChat("");
@@ -1843,6 +2145,8 @@ function startLearn(idx) {
   state.redo = [];
   state.blind = false;
   state.orientation = c.fen.split(" ")[1] === "b" ? "b" : "w";
+  stopClock(true);
+  state.viewPly = null;
   clearAnnotations();
   clearTimeout(state.chatTimer);
   setChat("");
@@ -1934,7 +2238,9 @@ function newChess() {
 function newGame() {
   state.gen += 1;
   state.games[state.mode] = null;
+  stopClock(true);
   clearAnnotations();
+  state.viewPly = null;
   state.gameOver = false;
   state.busy = false;
   state.battleRunning = false;
@@ -1972,6 +2278,7 @@ function newGame() {
   state.orientation =
     state.mode === "kilo" ? state.kiloSide :
     state.mode === "blind" || state.mode === "bot" ? state.humanSide : "w";
+  initClocks();
   renderAll();
   setStatus("New game — White to move.");
   const gen = state.gen;
@@ -2012,6 +2319,9 @@ function saveCurrentMode() {
     learnIdx: state.learnIdx,
     learnStep: state.learnStep,
     learnHints: state.learnHints,
+    clocks: state.clocks && state.clocks.base
+      ? { w: state.clocks.w, b: state.clocks.b, inc: state.clocks.inc, base: state.clocks.base, running: false, last: 0 }
+      : null,
   };
 }
 
@@ -2044,8 +2354,15 @@ function restoreMode(mode) {
   state.learnHints = Number.isInteger(snap.learnHints) ? snap.learnHints : 0;
   state.selected = null;
   state.hint = null;
+  state.viewPly = null;
   state.busy = false;
   state.battleRunning = false;
+  stopClock(true);
+  if (CLOCK_MODES.has(mode) && snap.clocks && snap.clocks.base > 0 && !state.gameOver && snap.clocks.w > 0 && snap.clocks.b > 0) {
+    state.clocks = { ...snap.clocks, running: true, last: performance.now() };
+    if (mode === "battle") state.clocks.running = false;
+    else startClockTimer();
+  }
   clearAnnotations();
   clearTimeout(state.chatTimer);
   setChat("");
@@ -2102,6 +2419,9 @@ function startBattle() {
   if (state.mode !== "battle") return;
   if (!chess.history().length || state.gameOver) newGame();
   state.battleRunning = true;
+  if (state.clocks && state.clocks.base > 0 && !state.clocks.running && state.clocks.w > 0 && state.clocks.b > 0) {
+    startClockTimer();
+  }
   renderAll();
   setStatus(`Battle: ${botNameFor("battle")}`, "warn");
   scheduleTurn();
@@ -2850,7 +3170,9 @@ function showImport() {
           const last = hist[hist.length - 1];
           state.lastMove = last ? { from: last.from, to: last.to } : null;
           state.hint = null;
+          state.viewPly = null;
           state.games = {};
+          stopClock(true);
           clearAnnotations();
           clearTimeout(state.chatTimer);
           setChat("");
@@ -2928,9 +3250,12 @@ function openSettings() {
         applySettings();
       });
       modal.querySelector("#set-reset").addEventListener("click", () => {
-        state.settings = { showCoords: true, showLegal: true, showLast: true, autoQueen: false, animate: true, boardSize: 640, focusMode: false, rotateOnMove: false, autoAnalyse: true, coach: false };
+        state.settings = { showCoords: true, showLegal: true, showLast: true, autoQueen: false, animate: true, boardSize: 640, focusMode: false, rotateOnMove: false, autoAnalyse: true, coach: false, timeControl: "10+0" };
         saveSettings();
         applySettings();
+        const ts = $("#time-select");
+        if (ts) ts.value = state.settings.timeControl;
+        initClocks();
         closeOverlay();
         state.coachSeq += 1;
         state.coachMsg = "";
@@ -2949,6 +3274,8 @@ function openHelp() {
     ["F", "Flip board"],
     ["←", "Undo move"],
     ["→", "Redo move"],
+    ["Home / End", "Jump to start / latest position"],
+    ["PageUp / PageDown", "Step back / forward through moves"],
     ["H", "Hint (Stockfish)"],
     ["L", "Analyse position"],
     ["C", "Toggle Coach"],
@@ -2964,6 +3291,7 @@ function openHelp() {
        <li><strong>Move a piece:</strong> tap or click it, then tap a highlighted square. You can drag pieces too.</li>
        <li><strong>Use the game buttons:</strong> New, Flip, Undo, Redo, Hint, Analyse, Review and Resign — in the right panel on desktop and the bottom bar on phones.</li>
        <li><strong>Type a move</strong> in the move box if you prefer: <code>e2e4</code> or <code>Nf3</code>, then press Play.</li>
+       <li><strong>Time control &amp; review:</strong> pick a clock preset (1+0 Bullet through 30+0 Classical) in the setup row — clocks start on the first move and increment after each move. Click any move in the list (or use Home/End/PageUp/PageDown) to preview that position without leaving the game; Live or End returns to the current board. The opening name appears in the pill bar as you play.</li>
      </ol>
      <h2 style="margin-top:1rem">${touch ? "Touch controls" : "Keyboard & mouse"}</h2>
      ${touch
@@ -3035,6 +3363,7 @@ function undoMove() {
   state.redo.push(...moves.reverse());
   state.lastMove = null;
   state.hint = null;
+  state.viewPly = null;
   clearAnnotations();
   resetAnalysis();
   state.gameOver = false;
@@ -3065,6 +3394,7 @@ function redoMove() {
   }
   state.selected = null;
   state.hint = null;
+  state.viewPly = null;
   clearAnnotations();
   resetAnalysis();
   renderAll();
@@ -3080,6 +3410,7 @@ function resign() {
   state.gameOver = true;
   state.busy = false;
   state.battleRunning = false;
+  stopClock();
   const hc = humanColorFor();
   let winner;
   if (hc) winner = hc === "w" ? "Black" : "White";
@@ -3100,6 +3431,11 @@ function populateSelectors() {
     $(id).innerHTML = opts;
   }
   populateKiloSelect();
+  const ts = $("#time-select");
+  if (ts) {
+    ts.innerHTML = TIME_CONTROLS.map((t) => `<option value="${t.id}">${escHtml(t.label)}</option>`).join("");
+    ts.value = state.settings.timeControl;
+  }
   $("#bot-select").value = String(state.botIdx);
   $("#battle-white").value = String(state.battleWhite);
   $("#battle-black").value = String(state.battleBlack);
@@ -3203,6 +3539,26 @@ function wireEvents() {
       document.documentElement.setAttribute("data-theme", "green");
     }
   } catch {}
+  $("#time-select").addEventListener("change", (e) => {
+    state.settings.timeControl = timeControlById(e.target.value).id;
+    saveSettings();
+    if (CLOCK_MODES.has(state.mode) && !state.gameOver && !chess.history().length) {
+      initClocks();
+      setStatus(`Time control set to ${timeControlById(state.settings.timeControl).label}.`);
+    } else if (CLOCK_MODES.has(state.mode) && !state.gameOver) {
+      setStatus("Time control applies to the next game.", "warn");
+    }
+    renderClocks();
+  });
+  $$("#move-nav button").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const action = btn.dataset.moveNav;
+      if (action === "first") goToPly(0);
+      else if (action === "prev") stepPly(-1);
+      else if (action === "next") stepPly(1);
+      else goToPly(null);
+    })
+  );
   $("#bot-select").addEventListener("change", (e) => {
     state.botIdx = Number(e.target.value);
     if (state.mode === "bot" || state.mode === "blind") newGame();
@@ -3352,6 +3708,22 @@ function wireEvents() {
         e.preventDefault();
         redoMove();
         break;
+      case "home":
+        e.preventDefault();
+        goToPly(0);
+        break;
+      case "end":
+        e.preventDefault();
+        goToPly(null);
+        break;
+      case "pageup":
+        e.preventDefault();
+        stepPly(-1);
+        break;
+      case "pagedown":
+        e.preventDefault();
+        stepPly(1);
+        break;
       case "h":
         if (!$("#btn-hint").disabled) runHint();
         break;
@@ -3416,6 +3788,7 @@ function maybeShowWelcome() {
 populateSelectors();
 wireEvents();
 applySettings();
+initClocks();
 renderAll();
 updateEngineBadge();
 maybeShowWelcome();

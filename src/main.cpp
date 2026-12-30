@@ -22,9 +22,11 @@
 #include "analysis.h"
 #include "bots.h"
 #include "challenges.h"
+#include "openings.h"
 #include "puzzles.h"
 #include "chess.h"
 #include "llm.h"
+#include "timecontrol.h"
 #include "uci.h"
 
 using namespace ftxui;
@@ -151,7 +153,7 @@ const char* const kHelpText =
     "\n"
     "Overlays: j/k up/down, PgUp/PgDn scroll, Esc closes (any key\n"
     "closes help/PGN/FEN). Settings keys: [t] theme, [v] flip (Play\n"
-    "on Person), [c] side (White/Black); [Esc] or\n"
+    "on Person), [c] side (White/Black), [o] time control; [Esc] or\n"
     "any other key closes\n"
     "\n"
     "Board colors\n"
@@ -250,6 +252,25 @@ int loadBot() { return loadSettingInt("bot.txt", kDefaultBot, kBotCount); }
 void saveBot(int idx) { saveSettingInt("bot.txt", idx); }
 int loadSide() { return loadSettingInt("side.txt", 0, 2); }  // 0 = White, 1 = Black
 void saveSide(int idx) { saveSettingInt("side.txt", idx); }
+int loadTimeControlIdx() {
+    return loadSettingInt("time.txt", kDefaultTimeControl, timeControlCount());
+}
+void saveTimeControlIdx(int idx) { saveSettingInt("time.txt", idx); }
+
+// Format a chess clock as M:SS, or M:SS.t under ten seconds.
+std::string formatClockMs(int ms) {
+    if (ms < 0) ms = 0;
+    int totalSec = ms / 1000;
+    int m = totalSec / 60;
+    int s = totalSec % 60;
+    char buf[32];
+    if (ms <= 9999) {
+        std::snprintf(buf, sizeof buf, "%d:%02d.%d", m, s, (ms % 1000) / 100);
+    } else {
+        std::snprintf(buf, sizeof buf, "%d:%02d", m, s);
+    }
+    return buf;
+}
 void saveSolvedMask(unsigned long long v);
 unsigned long long loadSolvedMask() {
     const std::string p = settingPath("puzzles.txt");
@@ -440,7 +461,7 @@ int main(int argc, char** argv) {
                 << "At the menu: [d] picks the bot (Fib 0 / Jake 100 / Kram 200 / Gux\n"
                 << "  500 / Rokid 1000 / Mastas 1500 / Hetras 2000 Elo / Nox max).\n"
                 << "Settings (s at the menu): [t] theme, [v] flip, [c] play as White/Black\n"
-                << "  vs the bot; [Esc] or any other key closes.\n";
+                << "  vs the bot, [o] time control (Off, 1+0 .. 30+0); [Esc] or any other key closes.\n";
             return 0;
         }
     }
@@ -510,6 +531,11 @@ int main(int argc, char** argv) {
     bool boardFlipped = false;  // Play on Person: Black at the bottom
     bool pppRotate = true;
     int themeIdx = loadTheme();  // persisted board theme (~/.config/plusachess)
+    int timeIdx = loadTimeControlIdx();  // persisted clock preset (time.txt)
+    bool clockOn = false;                // chess clock running for this game
+    int clockMs[2] = {0, 0};             // remaining ms, [0] White [1] Black
+    int clockIncMs = 0;
+    std::chrono::steady_clock::time_point clockAt{};
     int botIdx = loadBot();  // named opponent (Fib .. Nox)
     Side humanSide = loadSide() == 1 ? Side::Black : Side::White;  // vs the bot
     bool blind = false;         // blindfold: board hidden, typed moves only
@@ -907,6 +933,43 @@ int main(int argc, char** argv) {
         copyHint.clear();
     };
 
+    // Clock helpers. The clock runs in Play on Person and vs Bot games when
+    // a timed preset is selected; ticked from Custom events and synced on
+    // every move so the displayed time stays accurate between redraws.
+    auto resetClock = [&]() {
+        const TimeControl& tc = timeControlAt(timeIdx);
+        clockMs[0] = clockMs[1] = tc.baseSec * 1000;
+        clockIncMs = tc.incSec * 1000;
+        clockOn = tc.baseSec > 0 && (mode == Mode::PassAndPlay || mode == Mode::VsAI);
+        clockAt = std::chrono::steady_clock::now();
+    };
+    auto syncClock = [&]() {
+        if (!clockOn) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (gameOver || showMenu || overlay != Overlay::None) {
+            clockAt = now;  // paused while a menu/overlay is open
+            return;
+        }
+        const int elapsed = static_cast<int>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - clockAt).count());
+        clockAt = now;
+        if (elapsed <= 0) return;
+        const int side = board.sideToMove() == Side::White ? 0 : 1;
+        clockMs[side] -= elapsed;
+        if (clockMs[side] <= 0) {
+            clockMs[side] = 0;
+            clockOn = false;
+            gameOver = true;
+            const Side loser = board.sideToMove();
+            const Side winner = loser == Side::White ? Side::Black : Side::White;
+            resultStr = sideName(winner) + " Wins on time!";
+            resultTag = winner == Side::White ? "1-0" : "0-1";
+            statusMsg = resultStr + " [m]enu [r]ematch [q]uit";
+            moveError = false;
+            copyHint.clear();
+        }
+    };
+
     // Wipe everything back to a fresh board in the current mode.
     auto resetGameState = [&]() {
         board.reset();
@@ -934,6 +997,7 @@ int main(int argc, char** argv) {
         }
         recordPosition();
         history.push_back(snapshotNow());
+        resetClock();
     };
 
     // Queue the AI reply when it is the engine's turn (VsAI: the side that is
@@ -1231,7 +1295,10 @@ int main(int argc, char** argv) {
         }
         std::string san = board.moveToSan(m);
         const std::string playedUci = analysis::uciString(m);
+        syncClock();  // charge the mover's elapsed time before switching sides
         board.makeMove(m);
+        if (clockOn && (mode == Mode::PassAndPlay || mode == Mode::VsAI))
+            clockMs[moverWhite ? 0 : 1] += clockIncMs;
         recordPosition();
         sans.push_back(san);
         selected = {-1, -1};
@@ -1815,7 +1882,8 @@ int main(int argc, char** argv) {
             (mode == Mode::VsAI) ? (humanSide == Side::Black ? "Human" : botName)
             : (mode == Mode::Battle) ? battleLabel(battleBlack)
                                        : "Black";
-        return buildPgn(sans, resultTag, firstSide, firstNum, whiteName, blackName);
+        return buildPgn(sans, resultTag, firstSide, firstNum, whiteName, blackName,
+                        openingName(sans));
     };
 
     // Render one overlay full-screen (they replace the board while open).
@@ -1873,6 +1941,9 @@ int main(int argc, char** argv) {
                                   "  vs the bot / Blindfold"));
             slines.push_back(text("  [C]  Coach        " + pad(coachOn ? "on" : "off", 8) +
                                   "  live Stockfish move feedback"));
+            slines.push_back(text("  [o]  Time control " +
+                                  pad(timeControlAt(timeIdx).label, 8) +
+                                  "  clock (Play on Person / vs Bot)"));
             slines.push_back(separator());
             slines.push_back(text("  [Esc] or any other key closes") | dim);
             // Fixed width leaves one cell of padding inside the border on the
@@ -2313,6 +2384,21 @@ int main(int argc, char** argv) {
         content.push_back(text("♞ PlusaChess ♞") | bold | center | color(Color::YellowLight));
         content.push_back(separator());
         content.push_back(mainRow);
+        {
+            std::string info;
+            const std::string opening = openingName(sans);
+            if (!opening.empty()) info += "Opening: " + opening;
+            const bool timed = (mode == Mode::PassAndPlay || mode == Mode::VsAI) &&
+                               (clockMs[0] > 0 || clockMs[1] > 0);
+            if (timed) {
+                if (!info.empty()) info += "   ";
+                info += "White " + formatClockMs(clockMs[0]) + "  Black " +
+                        formatClockMs(clockMs[1]) + "  (" +
+                        timeControlAt(timeIdx).label + ")";
+            }
+            if (!info.empty())
+                content.push_back(text(" " + truncText(info, 76) + " ") | center | dim);
+        }
         if (gameOver)
             content.push_back(text(" GAME OVER: " + resultStr +
                                    (copyHint.empty() ? "" : " | " + copyHint) +
@@ -2325,6 +2411,7 @@ int main(int argc, char** argv) {
     auto component = CatchEvent(renderer, [&](Event event) {
         // --- Async AI results land here; the main thread applies them ------
         if (event == Event::Custom) {
+            syncClock();
             if (ai->busy.load() || coach->busy.load()) ++spinFrame;
             {
                 bool cDone = false;
@@ -2374,6 +2461,7 @@ int main(int argc, char** argv) {
             if (pendingAi) {  // deferred VsAI think; its status already rendered
                 pendingAi = false;
                 ai->busy = false;
+                if (gameOver) return true;  // clock may have flagged meanwhile
                 runVsAiMove();
                 return true;
             }
@@ -2490,6 +2578,7 @@ int main(int argc, char** argv) {
                         moveError = false;
                         recordPosition();
                         history.push_back(snapshotNow());
+                        resetClock();
                         overlay = Overlay::None;
                         // A loaded position can be check/mate/draw already.
                         postMoveStatus();
@@ -2735,6 +2824,11 @@ int main(int argc, char** argv) {
                     coachOn = !coachOn;
                     saveCoach(coachOn ? 1 : 0);
                     if (!coachOn) coachMsg.clear();
+                    return true;
+                }
+                if (event == Event::Character('o')) {
+                    timeIdx = (timeIdx + 1) % timeControlCount();
+                    saveTimeControlIdx(timeIdx);
                     return true;
                 }
                 overlay = Overlay::None;  // any other key closes
@@ -3184,6 +3278,16 @@ int main(int argc, char** argv) {
         return false;
     });
 
+    // 200 ms clock tick: keeps the chess clock counting down without waiting
+    // for input. Exits through the same loopOpen gate as the other workers.
+    std::thread([ai, screenPtr = &screen] {
+        while (true) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            std::lock_guard<std::mutex> lk(ai->mtx);
+            if (!ai->loopOpen) return;
+            screenPtr->PostEvent(Event::Custom);
+        }
+    }).detach();
     screen.Loop(component);
     // Close the worker-post gate before the screen can die: a late worker
     // sees loopOpen == false and never touches a destroyed screen.

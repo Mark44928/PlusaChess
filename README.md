@@ -23,7 +23,15 @@ analysis, PGN/FEN import/export, themes, and the restored **Kilo AI** mode
 (keyless free models from `ai-gateway.kilo.ai`: pick a free model and play
 against an LLM). Auto-analysis evaluates each position live in the eval bar
 and runs the full Game Review automatically when a game ends (toggle it in
-Settings). Stockfish runs locally as a Web Worker (vendored
+Settings). Chess clocks with 10 presets (Off, 1+0 Bullet, 3+0/3+2/5+0/5+3
+Blitz, 10+0/10+5/15+10 Rapid, 30+0 Classical) show on both player bars,
+increment after each move, flag on timeout, and persist in settings. The
+current opening name is recognised from a shared table and shown in the pill
+bar as you play. Click any move in the list — or use Home/End and
+PageUp/PageDown — to preview that position read-only while the game clock keeps
+running (Live/End returns to the board), and reviewed moves show their verdict
+glyph inline. Move sounds cover quiet moves, captures, castling, promotion,
+check and game end. Stockfish runs locally as a Web Worker (vendored
 `vendor/stockfish.js` + `vendor/stockfish.wasm`).
 
 Start it locally with:
@@ -109,8 +117,19 @@ python3 -m http.server 8080 --bind 127.0.0.1
 - **Undo / redo** with full game history.
 - **FEN import/export**: `l` loads a position, `F` shows the full six-field
   FEN.
-- **PGN export**: `p` shows a standards-formatted PGN with headers and result.
+- **PGN export**: `p` shows a standards-formatted PGN with headers, an optional
+  `[Opening "..."]` tag when the line is recognised, and the result.
+- **Opening recognition**: the status/info line above the footer names the
+  opening from the shared SAN table (`src/openings.h`, mirrored in `data.js`)
+  and the same name is written to the PGN.
+- **Chess clock**: Settings `[o]` cycles Off, 1+0, 3+0, 3+2, 5+0, 5+3,
+  10+0 (default), 10+5, 15+10, 30+0 for Play on Person and vs Bot games. The
+  current White/Black times show under the board, increment after each move,
+  pause while menus/overlays are open, and flag the side to move on timeout
+  ("Wins on time"). The preset persists in `time.txt`.
 - **Clean copying**: the PGN/FEN overlays carry no border, so terminal
+  selection copies plain text — the same principle as the web move-list
+  history preview.
   selection copies plain text. `c` copies directly (clipboard on Termux with
   termux-api, otherwise `~/.cache/plusachess/last.pgn`). The overlay closes at
   once and a spinner shows "Copying PGN to clipboard..." while the clipboard

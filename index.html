@@ -125,7 +125,12 @@ body.no-anim .sq,body.no-anim .sq .piece,body.no-anim .evalbar>i{transition:none
 .player-bar .who{font-weight:800;font-size:14.5px;color:var(--soft)}
 .player-bar.active .who{color:#fff}
 .player-bar .meta{color:var(--muted);font-size:12.5px;font-weight:500;margin-left:5px}
-.player-bar .captured{margin-left:auto;display:flex;align-items:center;justify-content:flex-end;min-width:0;max-width:46%;white-space:nowrap;overflow:hidden;flex:none}
+.player-bar .clock{display:none;align-items:center;justify-content:center;min-width:64px;padding:5px 9px;border-radius:5px;background:rgba(0,0,0,.28);color:rgba(255,255,255,.72);font-size:15px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:.01em;flex:none;transition:background .16s ease,color .16s ease}
+.player-bar .clock.show{display:inline-flex}
+.player-bar .clock.active{background:#f4f4f2;color:#262421;box-shadow:0 0 0 1px rgba(255,255,255,.25)}
+.player-bar .clock.low{color:#ff8a80}
+.player-bar .clock.active.low{background:#fa412d;color:#fff}
+.player-bar .captured{margin-left:8px;display:flex;align-items:center;justify-content:flex-end;min-width:0;max-width:40%;white-space:nowrap;overflow:hidden;flex:none}
 .cap{width:17px;height:17px;margin-left:-5px;flex:none;opacity:.92}
 .cap:first-child{margin-left:0}
 .adv{color:var(--soft);font-size:12px;font-weight:700;margin-left:5px}
@@ -143,6 +148,7 @@ body.no-anim .sq,body.no-anim .sq .piece,body.no-anim .evalbar>i{transition:none
 .eval-label{position:absolute;left:50%;bottom:5px;transform:translateX(-50%);z-index:2;font-size:9px;font-weight:800;line-height:1;color:#fff;background:rgba(38,36,33,.84);padding:2px;border-radius:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .evalbar.flipped .eval-label{bottom:auto;top:5px}
 .board-shell{position:relative;flex:1;min-width:0;border-radius:5px;overflow:hidden;background:#2b2927;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.board-wrap.previewing .board-shell::after{content:"Reviewing";position:absolute;right:8px;top:8px;z-index:7;padding:3px 8px;border-radius:4px;background:rgba(38,36,33,.82);color:#fff;font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;pointer-events:none}
 .board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));aspect-ratio:1/1;width:100%;user-select:none;overflow:hidden;touch-action:none}
 .arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:6;overflow:visible}
 .drag-ghost{position:fixed;pointer-events:none;z-index:80;width:64px;height:64px;transform:translate(-50%,-50%);filter:drop-shadow(0 6px 8px rgba(0,0,0,.45));will-change:transform}
@@ -236,8 +242,20 @@ body.learn-mode #mobile-bar button[data-proxy="#btn-resign"]{display:none}
 .move-list > *{display:flex;align-items:center;min-height:28px;padding:4px 8px;background:rgba(255,255,255,.035)}
 .move-list > *:nth-child(6n+4),.move-list > *:nth-child(6n+5),.move-list > *:nth-child(6n+6){background:transparent}
 .move-list .num{justify-content:flex-end;color:var(--dim);font-weight:600;padding-right:9px;font-variant-numeric:tabular-nums}
-.move-list .ply{font-weight:600;color:var(--soft);border-radius:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.move-list .ply{font-weight:600;color:var(--soft);border-radius:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:4px;padding:4px 8px;min-height:28px;background:transparent;box-shadow:none;text-align:left}
+.move-list button.ply:hover{background:rgba(255,255,255,.09);color:#fff}
+.move-list button.ply:active{transform:none;box-shadow:none}
 .move-list .ply.cur{background:var(--panel-3);color:#fff;font-weight:800;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.move-list .ply .mv-verdict{margin-left:auto;font-size:11px;font-weight:800;font-style:normal;flex:none;color:var(--badge,#fff)}
+.move-list .ply .mv-verdict.best,.move-list .ply .mv-verdict.excellent{--badge:#81b64c}
+.move-list .ply .mv-verdict.good{--badge:#95b776}
+.move-list .ply .mv-verdict.inaccuracy{--badge:#f7c631}
+.move-list .ply .mv-verdict.mistake{--badge:#ffa459}
+.move-list .ply .mv-verdict.blunder{--badge:#fa412d}
+.move-nav{display:flex;gap:5px;margin-bottom:7px;flex-wrap:wrap}
+.move-nav button{min-height:28px;padding:3px 9px;font-size:12px;font-weight:700;background:var(--panel-2);box-shadow:0 2px 0 #1f1d1b;color:var(--soft)}
+.move-nav button:hover{background:#474441;color:#fff}
+.move-nav button:active{transform:translateY(1px);box-shadow:0 1px 0 #1f1d1b}
 .move-list .empty{grid-column:1/-1;justify-content:center;text-align:center;color:var(--dim);font-size:12.5px;padding:16px 10px;background:transparent;white-space:normal}
 .engine-line{font-family:var(--mono);font-size:12px;line-height:1.5;color:var(--soft);white-space:pre-wrap;background:#2a2826;border-radius:5px;padding:9px 10px;min-height:38px;overflow-wrap:anywhere}
 .coach-toggle{display:flex;align-items:center;gap:7px;font-size:11px;font-weight:700;color:var(--muted);text-transform:none;letter-spacing:0;cursor:pointer}
@@ -579,6 +597,7 @@ footer a:hover{color:#fff;text-decoration:underline}
           <div class="player-bar" id="player-top">
             <span class="avatar"><img src="vendor/pieces/bN.svg" alt=""></span>
             <span class="player-info"><span class="who">Opponent</span> <span class="meta" id="player-top-meta"></span></span>
+            <span class="clock" id="clock-top" aria-label="Top player clock"></span>
             <span class="captured" id="captured-top"></span>
           </div>
           <div class="chat" id="chat" role="status" aria-live="polite"></div>
@@ -593,6 +612,7 @@ footer a:hover{color:#fff;text-decoration:underline}
         <div class="player-bar" id="player-bottom">
           <span class="avatar"><img src="vendor/pieces/wP.svg" alt=""></span>
           <span class="player-info"><span class="who">You</span> <span class="meta" id="player-bottom-meta"></span></span>
+          <span class="clock" id="clock-bottom" aria-label="Bottom player clock"></span>
           <span class="captured" id="captured-bottom"></span>
         </div>
         <div class="blind-note" id="blind-note">BLINDFOLD — type a move like e2e4</div>
@@ -614,10 +634,14 @@ footer a:hover{color:#fff;text-decoration:underline}
           <div class="status" id="status" role="status" aria-live="polite">Ready</div>
           <div class="pills">
             <span class="pill" id="turn-pill">White to move</span>
+            <span class="pill" id="opening-pill" style="display:none"></span>
             <span class="pill" id="bot-pill" style="display:none"></span>
           </div>
           <p class="mode-help" id="mode-help"></p>
           <div class="quick-tips" id="quick-tips"><span>Tap a piece, then a highlighted square. Drag works too. Press <em>?</em> for all controls.</span></div>
+          <div class="row setup-row" id="time-row">
+            <div class="field"><label for="time-select">Time control</label><select id="time-select" aria-label="Time control"></select></div>
+          </div>
           <div class="row setup-row" id="bot-row" style="display:none">
             <div class="field"><label for="bot-select">Opponent</label><select id="bot-select"></select></div>
             <div class="field"><label for="side-select">Play as</label><select id="side-select"><option value="w">White</option><option value="b">Black</option></select></div>
@@ -676,6 +700,13 @@ footer a:hover{color:#fff;text-decoration:underline}
 
         <section class="panel-section" aria-label="Moves">
           <div class="section-head"><h3>Moves</h3></div>
+          <div class="move-nav" id="move-nav" aria-label="Move navigation">
+            <button type="button" data-move-nav="first" title="First move (Home)" aria-label="First move">«</button>
+            <button type="button" data-move-nav="prev" title="Previous move (PageUp)" aria-label="Previous move">‹</button>
+            <button type="button" data-move-nav="next" title="Next move (PageDown)" aria-label="Next move">›</button>
+            <button type="button" data-move-nav="last" title="Latest position (End)" aria-label="Latest position">»</button>
+            <button type="button" data-move-nav="live" title="Back to live game">Live</button>
+          </div>
           <div class="move-list" id="moves"></div>
         </section>
 
