@@ -2824,6 +2824,14 @@ async function coachTip() {
     runHint();
     return;
   }
+  // Stockfish reads the side to move as "you" — never suggest the opponent's
+  // move while it is their turn (bot thinking, blind, Kilo, etc.).
+  if (!isHumanTurn()) {
+    state.coachMsg = "Hold on — it's not your turn yet. Wait for your opponent to move.";
+    state.coachVerdict = "";
+    syncCoachUI();
+    return;
+  }
   const gen = state.gen;
   const fen = chess.fen();
   const coach = currentCoach();
@@ -2869,6 +2877,14 @@ async function coachTip() {
 async function coachThreat() {
   if (state.gameOver || state.mode === "battle" || state.coachTipBusy) return;
   if (state.mode === "puzzle" || state.mode === "learn") return;
+  // The scan flips the side to move to the opponent, which only means
+  // "opponent" when it is actually the human's turn right now.
+  if (!isHumanTurn()) {
+    state.coachMsg = "Hold on — it's not your turn yet. Wait for your opponent to move.";
+    state.coachVerdict = "";
+    syncCoachUI();
+    return;
+  }
   const gen = state.gen;
   const fen = chess.fen();
   const coach = currentCoach();
