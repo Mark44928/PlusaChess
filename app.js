@@ -337,52 +337,48 @@ function findLegal(from, to, promotion) {
 }
 
 // Scripted opening books for the streamer clones (mirrors src/main.cpp).
+// Each line is a full SAN sequence from the start (both sides); "*" lets the
+// opponent play anything. The bot follows a line only while the real history
+// matches its prefix, so its signature gambit actually happens — otherwise it
+// falls back to its declared Stockfish rating.
+const normSan = (s) => String(s || "").replace(/[+#!?]/g, "");
+const BOT_BOOKS = {
+  Anny: { w: [["d4", "*", "c4"]] },
+  Ritty: { w: [["e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "h6", "Nxf7"]] },
+  Mevy: {
+    w: [["d4", "*", "c4", "*", "Nc3"]],
+    b: [["d4", "d5", "*", "e6", "*", "Nf6"]],
+  },
+  Rosy: {
+    w: [["d4", "*", "Bf4", "*", "e3", "*", "Nf3"]],
+    b: [["e4", "e5", "Nf3", "Nf6", "Nxe5", "Nc6", "Nxc6", "dxc6", "*", "Bc5", "*", "Bg4", "*", "Qd4"]],
+  },
+  Hiku: {
+    w: [["e4", "*", "Ke2"]],
+    b: [["e4", "e5", "*", "Ke7"]],
+  },
+};
 function bookMove(bot) {
-  const hist = chess.history();
-  const white = chess.turn() === "w";
-  let book = null;
-  let maxSteps = 0;
-  if (white) {
-    if (bot.name === "Ritty") {
-      book = ["e2e4", "d2d4", "b1c3", "c3e4", "e4g5", "g5f7"];
-      maxSteps = 6;
-    } else if (bot.name === "Mevy") {
-      book = ["d2d4", "c2c4"];
-      maxSteps = 2;
-    } else if (bot.name === "Rosy") {
-      book = ["d2d4", "c1f4", "e2e3"];
-      maxSteps = 3;
-    } else if (bot.name === "Hiku") {
-      book = ["e2e4", "e1e2"];
-      maxSteps = 2;
-    } else if (bot.name === "Anny") {
-      book = ["d2d4"];
-      maxSteps = 1;
+  const side = chess.turn() === "w" ? "w" : "b";
+  const lines = BOT_BOOKS[bot.name] && BOT_BOOKS[bot.name][side];
+  if (!lines) return null;
+  const hist = chess.history().map(normSan);
+  for (const line of lines) {
+    if (hist.length >= line.length) continue;
+    let ok = true;
+    for (let i = 0; i < hist.length; i++) {
+      if (line[i] !== "*" && normSan(line[i]) !== hist[i]) {
+        ok = false;
+        break;
+      }
     }
-  } else {
-    if (bot.name === "Rosy" && hist[0] === "e4") {
-      book = ["e7e5", "g8f6", "b8c6", "d7c6", "f8c5", "c8g4", "d8d4"];
-      maxSteps = 7;
-    } else if (bot.name === "Mevy" && hist[0] === "d4") {
-      book = ["d7d5"];
-      maxSteps = 1;
-    } else if (bot.name === "Hiku" && hist[0] === "e4") {
-      book = ["e7e5", "e8e7"];
-      maxSteps = 2;
-    }
+    if (!ok) continue;
+    const expected = line[hist.length];
+    if (!expected || expected === "*") continue;
+    const legal = chess.moves({ verbose: true }).find((m) => normSan(m.san) === normSan(expected));
+    if (legal) return moveToUci(legal);
   }
-  if (!book) return null;
-  let step;
-  if (white) {
-    if (hist.length % 2 !== 0 || hist.length > 2 * (maxSteps - 1)) return null;
-    step = Math.floor(hist.length / 2);
-  } else {
-    if (hist.length % 2 === 0) return null;
-    step = Math.floor((hist.length - 1) / 2);
-  }
-  if (step < 0 || step >= maxSteps) return null;
-  const mv = uciToMove(book[step]);
-  return findLegal(mv.from, mv.to, mv.promotion) ? book[step] : null;
+  return null;
 }
 
 // ── Kilo Gateway (keyless free models) ───────────────────────────────────
@@ -637,13 +633,70 @@ function randomLegalUci() {
   return moveToUci(m);
 }
 
+const PIECE_VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+function materialFor(color) {
+  let score = 0;
+  for (const row of chess.board()) {
+    for (const p of row) {
+      if (!p) continue;
+      const v = PIECE_VALUE[p.type] || 0;
+      score += p.color === color ? v : -v;
+    }
+  }
+  return score;
+}
+// Deliberate blunder: score every legal move by the material left after the
+// opponent's best immediate capture (and avoid accidentally mating when told
+// to blunder). alwaysWorst is Fib's whole personality; weaker ladder bots
+// pick randomly from the bottom third.
+function blunderMoveUci(alwaysWorst = false) {
+  const legal = chess.moves({ verbose: true });
+  if (!legal.length) return null;
+  const me = chess.turn();
+  const scored = [];
+  for (const m of legal) {
+    let moved = false;
+    try {
+      const played = chess.move({ from: m.from, to: m.to, ...(m.promotion ? { promotion: m.promotion } : {}) });
+      if (!played) continue;
+      moved = true;
+      let score = materialFor(me);
+      if (chess.isCheckmate()) {
+        score += 1000;
+      } else {
+        let bestCapture = 0;
+        for (const r of chess.moves({ verbose: true })) {
+          let v = r.captured ? PIECE_VALUE[r.captured] || 0 : 0;
+          if (r.flags && r.flags.includes("e") && !v) v = 1;
+          if (v > bestCapture) bestCapture = v;
+        }
+        score -= bestCapture;
+      }
+      scored.push({ score, uci: moveToUci(m) });
+    } catch {
+      /* skip malformed simulation */
+    } finally {
+      if (moved) chess.undo();
+    }
+  }
+  if (!scored.length) return null;
+  scored.sort((a, b) => a.score - b.score);
+  if (alwaysWorst) {
+    const worst = scored.filter((x) => x.score === scored[0].score);
+    return worst[Math.floor(Math.random() * worst.length)].uci;
+  }
+  const pool = scored.slice(0, Math.max(1, Math.ceil(scored.length / 3)));
+  return pool[Math.floor(Math.random() * pool.length)].uci;
+}
+
 async function chooseBotMove(bot) {
   const book = bookMove(bot);
   if (book) return book;
   const legal = chess.moves({ verbose: true });
   if (!legal.length) return null;
-  if (bot.random || (bot.blunderPct > 0 && Math.random() * 100 < bot.blunderPct)) {
-    return moveToUci(legal[Math.floor(Math.random() * legal.length)]);
+  if (bot.random) return blunderMoveUci(true) || randomLegalUci();
+  if (bot.blunderPct > 0 && Math.random() * 100 < bot.blunderPct) {
+    return blunderMoveUci(false) || randomLegalUci();
   }
   if (await ensureEngine()) {
     try {

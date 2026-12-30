@@ -284,6 +284,84 @@ void saveSolvedMask(unsigned long long v) {
     }
 }
 
+// ── Bot persona helpers ──────────────────────────────────────────────────
+// SAN comparison ignores check/mate marks so book lines stay stable.
+std::string normSan(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s)
+        if (c != '+' && c != '#' && c != '!' && c != '?') out.push_back(c);
+    return out;
+}
+
+int pieceValue(PieceType t) {
+    switch (t) {
+        case PieceType::Pawn: return 1;
+        case PieceType::Knight:
+        case PieceType::Bishop: return 3;
+        case PieceType::Rook: return 5;
+        case PieceType::Queen: return 9;
+        default: return 0;
+    }
+}
+
+int materialFor(const ChessBoard& b, Side me) {
+    int score = 0;
+    for (int r = 0; r < 8; ++r) {
+        for (int c = 0; c < 8; ++c) {
+            Piece p = b.at({r, c});
+            if (p.type == PieceType::Empty) continue;
+            int v = pieceValue(p.type);
+            score += (p.color == me) ? v : -v;
+        }
+    }
+    return score;
+}
+
+// "Blunder" means leave material hanging (or miss mate) rather than hoping a
+// random legal move happens to be bad. alwaysWorst is Fib's whole personality;
+// weaker ladder bots pick randomly from the bottom 30% of scored moves.
+Move pickBlunderMove(const ChessBoard& board, const std::vector<Move>& legal,
+                     std::mt19937& rng, bool alwaysWorst) {
+    if (legal.empty()) return Move{{-1, -1}, {-1, -1}};
+    struct Scored {
+        int score;
+        size_t idx;
+    };
+    const Side me = board.sideToMove();
+    std::vector<Scored> scored;
+    scored.reserve(legal.size());
+    for (size_t i = 0; i < legal.size(); ++i) {
+        ChessBoard next = board;
+        next.makeMove(legal[i]);
+        int score = materialFor(next, me);
+        if (next.isCheckmate(next.sideToMove())) {
+            score += 1000;  // don't accidentally deliver mate when told to blunder
+        } else {
+            int bestCapture = 0;
+            for (const Move& reply : next.legalMoves()) {
+                Piece cap = next.at(reply.to);
+                int v = pieceValue(cap.type);
+                if (reply.enPassant && v == 0) v = 1;
+                if (v > bestCapture) bestCapture = v;
+            }
+            score -= bestCapture;
+        }
+        scored.push_back({score, i});
+    }
+    std::stable_sort(scored.begin(), scored.end(),
+                     [](const Scored& a, const Scored& b) { return a.score < b.score; });
+    if (alwaysWorst) {
+        size_t end = 1;
+        while (end < scored.size() && scored[end].score == scored[0].score) ++end;
+        std::uniform_int_distribution<size_t> pick(0, end - 1);
+        return legal[scored[pick(rng)].idx];
+    }
+    size_t pool = std::max<size_t>(1, (scored.size() + 2) / 3);
+    std::uniform_int_distribution<size_t> pick(0, pool - 1);
+    return legal[scored[pick(rng)].idx];
+}
+
 }  // namespace
 
 // Full game state captured for undo/redo snapshots.
@@ -1005,59 +1083,55 @@ int main(int argc, char** argv) {
     };
 
     // Scripted opening books for the streamer clones (both colours). Each
-    // book move is only played while it is legal in the current position, so
-    // the bot's gambit chat is backed by the actual gambit moves.
+    // line is a full SAN move sequence from the start (both sides); '*' lets
+    // the opponent play anything. A bot only follows its line while the real
+    // game history matches the prefix, so a gambit actually happens instead
+    // of a random pseudo-opening, and deviating falls back to its Stockfish
+    // rating. This mirrors bookMove() in app.js.
     auto botBookMove = [&](const Bot& bot, Move& out) -> bool {
         const bool white = board.sideToMove() == Side::White;
-        const char* const* bk = nullptr;
-        int maxSteps = 0;
+        static const char* const kAnnyW[] = {"d4", "*", "c4"};
+        static const char* const kRittyW[] = {"e4", "c6", "d4", "d5", "Nc3", "dxe4", "Nxe4", "Nf6", "Ng5", "h6", "Nxf7"};
+        static const char* const kMevyW[] = {"d4", "*", "c4", "*", "Nc3"};
+        static const char* const kMevyB[] = {"d4", "d5", "*", "e6", "*", "Nf6"};
+        static const char* const kRosyW[] = {"d4", "*", "Bf4", "*", "e3", "*", "Nf3"};
+        static const char* const kRosyB[] = {"e4", "e5", "Nf3", "Nf6", "Nxe5", "Nc6", "Nxc6", "dxc6", "*", "Bc5", "*", "Bg4", "*", "Qd4"};
+        static const char* const kHikuW[] = {"e4", "*", "Ke2"};
+        static const char* const kHikuB[] = {"e4", "e5", "*", "Ke7"};
+        const char* const* line = nullptr;
+        int n = 0;
         if (white) {
-            if (bot.name == std::string("Ritty")) {
-                static const char* const kAlien[] = {"e2e4", "d2d4", "b1c3", "c3e4", "e4g5", "g5f7"};
-                bk = kAlien; maxSteps = 6;
-            } else if (bot.name == std::string("Mevy")) {
-                static const char* const kQG[] = {"d2d4", "c2c4"};
-                bk = kQG; maxSteps = 2;
-            } else if (bot.name == std::string("Rosy")) {
-                static const char* const kLondon[] = {"d2d4", "c1f4", "e2e3"};
-                bk = kLondon; maxSteps = 3;
-            } else if (bot.name == std::string("Hiku")) {
-                static const char* const kBongcloud[] = {"e2e4", "e1e2"};
-                bk = kBongcloud; maxSteps = 2;
-            } else if (bot.name == std::string("Anny")) {
-                static const char* const kD4[] = {"d2d4"};
-                bk = kD4; maxSteps = 1;
-            }
+            if (bot.name == std::string("Anny")) { line = kAnnyW; n = 3; }
+            else if (bot.name == std::string("Ritty")) { line = kRittyW; n = 11; }
+            else if (bot.name == std::string("Mevy")) { line = kMevyW; n = 5; }
+            else if (bot.name == std::string("Rosy")) { line = kRosyW; n = 7; }
+            else if (bot.name == std::string("Hiku")) { line = kHikuW; n = 3; }
         } else {
-            if (bot.name == std::string("Rosy") && !sans.empty() && sans[0] == "e4") {
-                static const char* const kStafford[] = {"e7e5", "g8f6", "b8c6", "d7c6", "f8c5", "c8g4", "d8d4"};
-                bk = kStafford; maxSteps = 7;
-            } else if (bot.name == std::string("Mevy") && !sans.empty() && sans[0] == "d4") {
-                static const char* const kQGD[] = {"d7d5"};
-                bk = kQGD; maxSteps = 1;
-            } else if (bot.name == std::string("Hiku") && !sans.empty() && sans[0] == "e4") {
-                static const char* const kBongcloudBlack[] = {"e7e5", "e8e7"};
-                bk = kBongcloudBlack; maxSteps = 2;
+            if (bot.name == std::string("Mevy")) { line = kMevyB; n = 6; }
+            else if (bot.name == std::string("Rosy")) { line = kRosyB; n = 14; }
+            else if (bot.name == std::string("Hiku")) { line = kHikuB; n = 4; }
+        }
+        if (!line || static_cast<int>(sans.size()) >= n) return false;
+        for (size_t i = 0; i < sans.size(); ++i) {
+            if (std::string(line[i]) == "*") continue;
+            if (normSan(line[i]) != normSan(sans[i])) return false;
+        }
+        const std::string expected = line[sans.size()];
+        if (expected == "*") return false;
+        for (const Move& m : board.legalMoves()) {
+            if (normSan(board.moveToSan(m)) == normSan(expected)) {
+                out = m;
+                return out.from.row >= 0;
             }
         }
-        if (!bk) return false;
-        int step = -1;
-        if (white) {
-            if (sans.size() % 2 != 0 || static_cast<int>(sans.size()) > 2 * (maxSteps - 1)) return false;
-            step = static_cast<int>(sans.size() / 2);
-        } else {
-            if (sans.size() % 2 == 0) return false;
-            step = static_cast<int>((sans.size() - 1) / 2);
-        }
-        if (step < 0 || step >= maxSteps) return false;
-        if (!matchUciMove(bk[step], board.legalMoves(), out) || out.from.row < 0) return false;
-        return true;
+        return false;
     };
 
     // The bot's reply, run from the Custom handler one loop iteration after
-    // maybeAI deferred it (see maybeAI). Fib plays random legal moves without
-    // any engine; blunder bots roll a random legal move before searching;
-    // the rest search with their UCI options, depth cap and move time.
+    // maybeAI deferred it (see maybeAI). Fib always picks the worst-scoring
+    // legal move without any engine; weaker ladder bots sometimes pick from
+    // the bottom third; the rest search with their UCI options, depth cap and
+    // move time.
     auto runVsAiMove = [&]() {
         std::vector<Move> legal = board.legalMoves();
         if (legal.empty()) return;
@@ -1068,14 +1142,13 @@ int main(int argc, char** argv) {
             return;
         }
         static std::mt19937 rng((std::random_device())());
-        auto randomLegal = [&]() -> Move {
-            std::uniform_int_distribution<size_t> pick(0, legal.size() - 1);
-            return legal[pick(rng)];
-        };
-        if (bot.random ||
-            (bot.blunderPct > 0 &&
-             std::uniform_int_distribution<int>(1, 100)(rng) <= bot.blunderPct)) {
-            commitMove(randomLegal());
+        if (bot.random) {
+            commitMove(pickBlunderMove(board, legal, rng, true));
+            return;
+        }
+        if (bot.blunderPct > 0 &&
+            std::uniform_int_distribution<int>(1, 100)(rng) <= bot.blunderPct) {
+            commitMove(pickBlunderMove(board, legal, rng, false));
             return;
         }
         std::string uci;
@@ -1139,10 +1212,6 @@ int main(int argc, char** argv) {
         if (legal.empty()) return;
         const BOpp& o = battleOpp();
         static std::mt19937 brng((std::random_device())());
-        auto randomLegal = [&]() -> Move {
-            std::uniform_int_distribution<size_t> pick(0, legal.size() - 1);
-            return legal[pick(brng)];
-        };
         if (o.kind == 0) {
             const Bot& bot = botAt(o.botIdx);
             Move bm{{-1, -1}, {-1, -1}};
@@ -1151,10 +1220,14 @@ int main(int argc, char** argv) {
                 maybeBattle();
                 return;
             }
-            if (bot.random ||
-                (bot.blunderPct > 0 &&
-                 std::uniform_int_distribution<int>(1, 100)(brng) <= bot.blunderPct)) {
-                commitMove(randomLegal());
+            if (bot.random) {
+                commitMove(pickBlunderMove(board, legal, brng, true));
+                maybeBattle();
+                return;
+            }
+            if (bot.blunderPct > 0 &&
+                std::uniform_int_distribution<int>(1, 100)(brng) <= bot.blunderPct) {
+                commitMove(pickBlunderMove(board, legal, brng, false));
                 maybeBattle();
                 return;
             }

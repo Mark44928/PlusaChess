@@ -45,15 +45,18 @@ python3 -m http.server 8080 --bind 127.0.0.1
   Settings, via `s` at the menu) flips the board so each player sees their own
   pieces at the bottom.
 - **Play a bot**: pick one of 21 named opponents at the mode menu with `[d]`.
-  The ladder runs from Fib (0 Elo, random moves) through Jake (100), Kram
+  The ladder runs from Fib (0 Elo, always blunders) through Jake (100), Kram
   (200), Gux (500), Rokid (1000), Mastas (1500) and Hetras (2000) up to Nox
   (Stockfish at maximum strength). Elo numbers are targets on Stockfish's own
   scale, and you can play either colour. The engine bots are Stockfish
   configurations over UCI: Skill Level, UCI_Elo, depth caps and move time,
   driven through the real engine binary fetched with one command
   (`make engine`) or any `stockfish` on `$PATH` / `$PLUSACHESS_STOCKFISH`. Fib
-  plays pure random legal moves and needs no engine at all. Rules come from
-  the vendored perft-verified
+  always picks the worst-scoring legal move and needs no engine at all. The
+  streamer clones play their real signatures (Anny 1.d4/c4, Ritty's Alien
+  Gambit vs the Caro-Kann, Mevy's Queen's Gambit, Rosy's London/Stafford,
+  Hiku's Bongcloud) and otherwise use their real rating-level Stockfish.
+  Rules come from the vendored perft-verified
   [chess-library](https://github.com/Disservin/chess-library) (MIT). Play on
   Person works without any engine.
 - **Bot chat**: Chess.com-style. The bots talk through the game (intro at
@@ -248,20 +251,23 @@ are tested rather than trusted.
 
 | Bot | Elo target | How it plays |
 |-----|-----------|--------------|
-| Fib | 0 | pure random legal moves, no engine needed |
-| Jake | 100 | Skill 0, depth 1, blunders ~half the moves |
+| Fib | 0 | always blunders (worst legal move), no engine needed |
+| Jake | 100 | Skill 0, depth 1, blunders ~80% of the time |
 | Kram | 200 | Skill 0, depth 1, blunders often |
 | Gux | 500 | Skill 0, depth 2, occasional blunders |
-| Rokid | 1000 | Skill 1, depth 4, short think |
+| Rokid | 1000 | Skill 1, depth 3, rare blunders |
 | Mastas | 1500 | `UCI_LimitStrength` + `UCI_Elo 1500` |
 | Hetras | 2000 | `UCI_LimitStrength` + `UCI_Elo 2000` |
 | Nox | maximum | Skill 20, full strength, 4 threads, 3 s/move |
 
 The table covers the main rungs of the ladder; the roster holds 21 opponents
-in total. Elo numbers are targets on Stockfish's own scale (UCI_Elo is
-calibrated 1320-3190, and below that the bots lean on Skill Level, shallow
-depth, short move time and deliberate blunders), so treat the ladder as
-steps, not ratings.
+in total, including streamer clones at their real ratings (Anny 2150, Pyx
+2300, Mevy 2400, Rosy 2423, Sable 2500, Ritty 2530, Tarn 2700, Hiku 2792,
+Magey 2882, Vale 2900, Rune 3100) with no artificial random blunders — their
+signature openings are the personality, not lowered strength. Elo numbers are
+targets on Stockfish's own scale (UCI_Elo is calibrated 1320-3190, and below
+that the bots lean on Skill Level, shallow depth, short move time and
+deliberate blunders), so treat the ladder as steps, not ratings.
 
 Choosing Black in Settings makes the engine move first and flips the board so
 your pieces sit at the bottom; the PGN tags switch to
