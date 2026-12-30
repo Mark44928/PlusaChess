@@ -223,10 +223,8 @@ function clockTick() {
   const c = state.clocks;
   if (!c || !c.running || state.gameOver || !CLOCK_MODES.has(state.mode)) return;
   const now = performance.now();
-  if ($("#overlay").classList.contains("show")) {
-    c.last = now;  // pause while a dialog (welcome/settings/review) is open
-    return;
-  }
+  // Dialogs (help, settings, PGN/FEN, promotion…) do NOT pause the clock:
+  // pulling up a dialog mid-game must never freeze the opponent's timer.
   let dt = now - (c.last || now);
   c.last = now;
   if (!Number.isFinite(dt) || dt < 0) dt = 0;
@@ -303,6 +301,11 @@ function goToPly(ply) {
     state.selected = null;
     renderBoard();
     renderStatus();
+    // renderStatus() skips its status text once gameOver, so restore the
+    // result line instead of leaving "Reviewing move …" on screen.
+    if (state.gameOver && state.resultStatus) {
+      setStatus(state.resultStatus.text, state.resultStatus.kind);
+    }
     return;
   }
   state.viewPly = Math.max(0, Math.min(hist.length - 1, ply));
@@ -377,6 +380,8 @@ function syncSoundButton() {
   if (b) {
     b.classList.toggle("muted", !state.soundOn);
     b.title = state.soundOn ? "Mute move sounds" : "Enable move sounds";
+    b.setAttribute("aria-label", b.title);
+    b.setAttribute("aria-pressed", state.soundOn ? "true" : "false");
   }
 }
 
@@ -1346,10 +1351,17 @@ function renderStatus() {
       );
     }
   }
+  // Busy-state transitions call renderStatus() alone; resync the controls
+  // (and their mobile proxies) so Undo never looks enabled when it's blocked.
+  const undoBtn = $("#btn-undo");
+  if (undoBtn) undoBtn.disabled = !canUndoMove();
+  const redoBtn = $("#btn-redo");
+  if (redoBtn) redoBtn.disabled = state.redo.length === 0 || state.mode === "battle" || state.mode === "puzzle" || state.mode === "learn" || state.busy;
+  syncMobileBar();
 }
 
 function canUndoMove() {
-  if (state.mode === "battle" || state.busy) return false;
+  if (state.mode === "battle" || state.busy || state.gameOver) return false;
   if (state.mode === "puzzle") return !state.gameOver && state.puzzleStep > 0;
   if (state.mode === "learn") return false;
   const hc = humanColorFor();
@@ -1395,17 +1407,38 @@ function renderAll() {
   updateEngineBadge();
 }
 
-function setOverlay(html, onMount, cls) {
+let overlayReturnFocus = null;
+let overlayOnClose = null;
+const FOCUSABLE_SEL =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+function setOverlay(html, onMount, cls, onClose) {
   const ov = $("#overlay");
   const modal = $("#modal");
+  if (!ov.classList.contains("show")) overlayReturnFocus = document.activeElement;
+  overlayOnClose = typeof onClose === "function" ? onClose : null;
   modal.className = cls ? `modal ${cls}` : "modal";
   modal.innerHTML = html;
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
+  modal.tabIndex = -1;
   ov.classList.add("show");
+  document.body.classList.add("modal-open");
   if (onMount) onMount(modal);
+  const first = modal.querySelector(FOCUSABLE_SEL);
+  (first || modal).focus({ preventScroll: true });
 }
 function closeOverlay() {
   $("#overlay").classList.remove("show");
+  document.body.classList.remove("modal-open");
   $("#modal").innerHTML = "";
+  const onClose = overlayOnClose;
+  overlayOnClose = null;
+  if (onClose) onClose();
+  const back = overlayReturnFocus;
+  overlayReturnFocus = null;
+  if (back && typeof back.focus === "function" && document.contains(back)) {
+    back.focus({ preventScroll: true });
+  }
 }
 
 function autoScoreHtml(data) {
@@ -1473,6 +1506,7 @@ function checkGameOver() {
 function finishGame(title, detail) {
   state.gen += 1;
   state.gameOver = true;
+  state.resultStatus = { text: title, kind: title.includes("wins") ? "ok" : "warn" };
   state.busy = false;
   state.battleRunning = false;
   stopClock();
@@ -1802,7 +1836,7 @@ function onBoardPointerDown(e) {
   if (e.button !== 0 || state.viewPly !== null || !isHumanTurn() || state.mode === "blind" || drag) return;
   const piece = chess.get(square);
   if (!piece || piece.color !== chess.turn()) return;
-  drag = { from: square, startX: e.clientX, startY: e.clientY, moved: false, ghost: null };
+  drag = { from: square, startX: e.clientX, startY: e.clientY, moved: false, ghost: null, touch: e.pointerType === "touch" };
   window.addEventListener("pointermove", onDragMove);
   window.addEventListener("pointerup", onDragUp, { once: true });
   window.addEventListener("pointercancel", cancelDrag, { once: true });
@@ -1835,8 +1869,10 @@ function onDragMove(e) {
     }
   }
   if (drag.ghost) {
+    // On touch, lift the piece above the finger so the target square stays visible.
+    const lift = drag.touch ? (drag.ghost.offsetHeight || 64) * 0.6 : 0;
     drag.ghost.style.left = e.clientX + "px";
-    drag.ghost.style.top = e.clientY + "px";
+    drag.ghost.style.top = (e.clientY - lift) + "px";
   }
 }
 
@@ -3117,18 +3153,24 @@ async function runGameReview() {
   const runId = ++state.reviewRun;
   state.reviewBusy = true;
   syncReviewButtons();
+  const cancelReview = () => {
+    // Any dismissal (Cancel, Escape, backdrop) must stop the run so the
+    // finishing analysis cannot reopen the review modal later.
+    if (state.reviewRun === runId) {
+      state.reviewRun += 1;
+      state.reviewBusy = false;
+      syncReviewButtons();
+    }
+  };
   setOverlay(
     `<h2>Game Review</h2><p class="review-progress" id="review-progress">Starting Stockfish…</p>
      <div class="progress"><i id="review-fill"></i></div>
      <div class="row"><button id="review-cancel" class="secondary">Cancel</button></div>`,
     (modal) => {
-      modal.querySelector("#review-cancel").onclick = () => {
-        state.reviewRun += 1;
-        state.reviewBusy = false;
-        syncReviewButtons();
-        closeOverlay();
-      };
-    }
+      modal.querySelector("#review-cancel").onclick = closeOverlay;
+    },
+    undefined,
+    cancelReview
   );
   try {
     const data = await analyseGame(gen, runId, (i, n) => {
@@ -3234,11 +3276,14 @@ function showPgn() {
       const ta = modal.querySelector("#ov-text");
       ta.value = pgn;
       modal.querySelector("#ov-copy").onclick = async () => {
+        const btn = modal.querySelector("#ov-copy");
         try {
           await navigator.clipboard.writeText(pgn);
+          btn.textContent = "Copied";
           setStatus("PGN copied.", "ok");
         } catch {
           ta.select();
+          btn.textContent = "Press Ctrl+C";
         }
       };
       modal.querySelector("#ov-close").onclick = closeOverlay;
@@ -3254,11 +3299,14 @@ function showFen() {
       const ta = modal.querySelector("#ov-text");
       ta.value = fen;
       modal.querySelector("#ov-copy").onclick = async () => {
+        const btn = modal.querySelector("#ov-copy");
         try {
           await navigator.clipboard.writeText(fen);
+          btn.textContent = "Copied";
           setStatus("FEN copied.", "ok");
         } catch {
           ta.select();
+          btn.textContent = "Press Ctrl+C";
         }
       };
       modal.querySelector("#ov-close").onclick = closeOverlay;
@@ -3268,6 +3316,7 @@ function showFen() {
 function showImport() {
   setOverlay(
     `<h2>Import FEN or PGN</h2><textarea class="export" id="ov-text" placeholder="Paste FEN or PGN…"></textarea>
+     <p id="ov-err" role="alert" style="color:#ff8a80;font-size:13px;margin:8px 0 0"></p>
      <div class="row"><button class="primary" id="ov-load">Load</button><button id="ov-close">Cancel</button></div>`,
     (modal) => {
       modal.querySelector("#ov-load").onclick = () => {
@@ -3315,6 +3364,8 @@ function showImport() {
           checkGameOver();
           if (!state.gameOver) scheduleAutoAnalyse();
         } catch (err) {
+          const em = modal.querySelector("#ov-err");
+          if (em) em.textContent = "Invalid FEN/PGN: " + err.message;
           setStatus("Invalid FEN/PGN: " + err.message, "err");
         }
       };
@@ -3339,6 +3390,7 @@ function openSettings() {
        <div class="settings-row"><label for="set-autoqueen">Auto-queen promotion</label><input id="set-autoqueen" type="checkbox" ${s.autoQueen ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-animate">Piece animations</label><input id="set-animate" type="checkbox" ${s.animate ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-rotate">Rotate board each move (pass &amp; play)</label><input id="set-rotate" type="checkbox" ${s.rotateOnMove ? "checked" : ""}></div>
+       <div class="settings-row"><label for="set-focus">Focus mode <small class="setting-note">hide the side panel</small></label><input id="set-focus" type="checkbox" ${s.focusMode ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-sound">Move sounds</label><input id="set-sound" type="checkbox" ${state.soundOn ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-autoanalyse">Auto-analysis <small class="setting-note">live eval + post-game review</small></label><input id="set-autoanalyse" type="checkbox" ${s.autoAnalyse ? "checked" : ""}></div>
        <div class="settings-row"><label for="set-coach">Coach persona</label><select id="set-coach">${COACHES.map((c) => `<option value="${escHtml(c.id)}" ${c.id === s.coachId ? "selected" : ""}>${escHtml(c.name)} — ${escHtml(c.title)}</option>`).join("")}</select></div>
@@ -3362,6 +3414,7 @@ function openSettings() {
       bindToggle("set-autoqueen", "autoQueen");
       bindToggle("set-animate", "animate");
       bindToggle("set-rotate", "rotateOnMove");
+      bindToggle("set-focus", "focusMode");
       modal.querySelector("#set-sound").addEventListener("change", (e) => {
         state.soundOn = e.target.checked;
         try {
@@ -3403,7 +3456,8 @@ function openSettings() {
         applySettings();
         const ts = $("#time-select");
         if (ts) ts.value = state.settings.timeControl;
-        initClocks();
+        // Never wipe the clocks of a game already in progress.
+        if (!chess.history().length || state.gameOver) initClocks();
         closeOverlay();
         state.coachSeq += 1;
         state.coachMsg = "";
@@ -3443,7 +3497,7 @@ function openHelp() {
      </ol>
      <h2 style="margin-top:1rem">${touch ? "Touch controls" : "Keyboard & mouse"}</h2>
      ${touch
-       ? `<p class="hint-line">Tap a piece then a highlighted square. Use the bottom bar for Undo, Flip, Hint and more. Long-press or use the move box for promotion choices.</p>`
+       ? `<p class="hint-line">Tap a piece then a highlighted square. Use the bottom bar for Undo, Flip, Hint and more. Promoting a pawn opens a picker — or type the move (e7e8q) in the move box.</p>`
        : `<div class="shortcut-grid">${shortcuts.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join("")}</div>
           <p class="hint-line" style="margin-top:.8rem">Drag pieces to move · right-click drag draws arrows (Ctrl red, Alt blue, Shift green) · right-click a square highlights it.</p>`}
      <div class="row"><button id="ov-close" class="primary">Got it</button></div>`,
@@ -3817,6 +3871,23 @@ function wireEvents() {
       if (e.key === "Escape") {
         e.preventDefault();
         closeOverlay();
+        return;
+      }
+      if (e.key === "Tab") {
+        // Keep focus inside the dialog while it is open.
+        const modal = $("#modal");
+        const items = Array.from(modal.querySelectorAll(FOCUSABLE_SEL)).filter((el) => el.offsetParent !== null);
+        if (items.length) {
+          const first = items[0];
+          const last = items[items.length - 1];
+          if (e.shiftKey && (document.activeElement === first || document.activeElement === modal)) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
         return;
       }
       const promoBtn = $("#modal .promo button");

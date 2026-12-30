@@ -1,9 +1,10 @@
-const CACHE = "PlusaChess-pwa-v11";
+const CACHE = "PlusaChess-pwa-v12";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
+    // Other apps share this origin's Cache Storage: only prune our own caches.
+    await Promise.all(keys.filter((k) => k.startsWith("PlusaChess-pwa-") && k !== CACHE).map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
 });

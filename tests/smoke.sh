@@ -910,6 +910,41 @@ else
     pass=$((pass+1))  # skipped: no node
 fi
 
+# Web UI/UX regression guards (dialog a11y, clock persistence, touch drag,
+# modal feedback, undo after game over, focus-mode escape hatch).
+if command -v node >/dev/null 2>&1; then
+    if node -e '
+const fs = require("fs"), path = require("path");
+const root = process.argv[1];
+const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
+const need = [
+  [app, "overlayReturnFocus", "modal focus restore"],
+  [app, "overlayOnClose", "modal close hook"],
+  [app, "FOCUSABLE_SEL", "modal focus trap"],
+  [app, "function canUndoMove() {\n  if (state.mode === \"battle\" || state.busy || state.gameOver) return false;", "no undo after game over"],
+  [app, "bindToggle(\"set-focus\", \"focusMode\")", "focus-mode settings toggle"],
+  [app, "do NOT pause the clock", "clock keeps running under dialogs"],
+  [app, "drag.touch", "touch drag lift"],
+  [app, "ov-err", "inline import error"],
+  [app, "if (!chess.history().length || state.gameOver) initClocks();", "reset keeps live clocks"],
+  [html, "body.focus-mode .status.status-mobile", "status visible in focus mode"],
+  [sw, "k.startsWith(\"PlusaChess-pwa-\")", "service worker cache prefix"],
+];
+for (const [src, needle, label] of need) {
+  if (!src.includes(needle)) { console.error("web UI check failed: " + label); process.exit(1); }
+}
+' "$(cd "$(dirname "$0")/.." && pwd)"; then
+        pass=$((pass+1))
+    else
+        echo "FAIL: web UI/UX regression checks"
+        fail=$((fail+1))
+    fi
+else
+    pass=$((pass+1))  # skipped: no node
+fi
+
 echo ""
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
