@@ -236,7 +236,7 @@ const MODE_INFO = {
   bot: "VS Bot — play a computer opponent. Pick the bot and your colour below.",
   blind: "Blindfold — the board is hidden. Type moves like e2e4 or Nf3 and press Play.",
   battle: "Battle — watch two bots or Stockfish play each other. Press Start battle.",
-  puzzle: "Puzzles — find the winning move. Tap a piece, then a highlighted square. Progress saves automatically.",
+  puzzle: "Puzzles — find the winning move. Tap a piece, then a highlighted square. Hint gives a nudge, Undo takes back a move, Restart/Next are in the panel. Progress saves automatically.",
   kilo: "Kilo AI — chat with a free AI opponent. Pick a model and your colour below.",
 };
 function updateModeHelp() {
@@ -906,6 +906,15 @@ function renderStatus() {
     state.mode === "battle" ? "Battle" :
     state.mode === "kilo" ? "Kilo AI" : "Puzzles";
   $("#mode-pill").textContent = modeName;
+  const puzzleMode = state.mode === "puzzle";
+  document.body.classList.toggle("puzzle-mode", puzzleMode);
+  const mobileNew = $('#mobile-bar button[data-proxy="#btn-new"]');
+  if (mobileNew) {
+    const label = mobileNew.querySelector("span");
+    if (label) label.textContent = puzzleMode ? "Next" : "New";
+    mobileNew.title = puzzleMode ? "Next puzzle" : "New game";
+    mobileNew.setAttribute("aria-label", puzzleMode ? "Next puzzle" : "New game");
+  }
   const pageTitle = $("#page-title");
   if (pageTitle) pageTitle.textContent = state.mode === "puzzle" || state.mode === "blind" ? "Train" : "Play";
   const pageSub = $("#page-sub");
@@ -969,7 +978,8 @@ function renderStatus() {
 }
 
 function canUndoMove() {
-  if (state.mode === "battle" || state.mode === "puzzle" || state.busy) return false;
+  if (state.mode === "battle" || state.busy) return false;
+  if (state.mode === "puzzle") return !state.gameOver && state.puzzleStep > 0;
   const hc = humanColorFor();
   if (hc) return chess.history({ verbose: true }).some((m) => m.color === hc);
   return chess.history().length > 0;
@@ -985,7 +995,7 @@ function syncReviewButtons() {
 }
 function syncAnalysisButtons() {
   const locked = state.hintBusy || state.analyseBusy || state.reviewBusy;
-  $("#btn-hint").disabled = locked || state.gameOver || state.mode === "battle" || state.mode === "puzzle";
+  $("#btn-hint").disabled = locked || state.gameOver || state.mode === "battle" || (state.mode === "puzzle" && state.busy);
   $("#btn-analyse").disabled = locked || state.mode === "battle";
   syncMobileBar();
 }
@@ -1057,7 +1067,7 @@ function showGameOver(title, detail) {
     (modal) => {
       modal.querySelector("#ov-new").onclick = () => {
         closeOverlay();
-        if (state.mode === "puzzle") startPuzzle((state.puzzleIdx + 1) % PUZZLES.length);
+        if (state.mode === "puzzle") startNextPuzzle();
         else newGame();
       };
       modal.querySelector("#ov-close").onclick = closeOverlay;
@@ -1550,6 +1560,18 @@ function submitTypedMove() {
 }
 
 // ── puzzle flow ──────────────────────────────────────────────────────────
+function nextPuzzleIndex() {
+  const n = PUZZLES.length;
+  for (let i = 1; i <= n; i++) {
+    const idx = (state.puzzleIdx + i) % n;
+    if (!state.puzzleSolved.has(idx)) return idx;
+  }
+  return (state.puzzleIdx + 1) % n;
+}
+function startNextPuzzle() {
+  if (state.mode !== "puzzle") return;
+  startPuzzle(nextPuzzleIndex(), false);
+}
 function startPuzzle(idx, resume = true) {
   state.gen += 1;
   state.games.puzzle = null;
@@ -1825,6 +1847,27 @@ function startBattle() {
 
 // ── engine actions ───────────────────────────────────────────────────────
 async function runHint() {
+  if (state.mode === "puzzle") {
+    if (state.gameOver) return;
+    if (!isHumanTurn()) {
+      setStatus("Wait for the opponent to reply first.", "warn");
+      return;
+    }
+    const p = PUZZLES[state.puzzleIdx];
+    const uci = p && p.solution[state.puzzleStep];
+    const mv = uciToMove(uci);
+    if (!mv) {
+      setStatus("No hint available for this position.", "warn");
+      return;
+    }
+    const legal = findLegal(mv.from, mv.to, mv.promotion);
+    const san = legal ? legal.san : uci;
+    state.hint = { from: mv.from, to: mv.to };
+    $("#engine-line").textContent = `Hint: ${san} (${uci})`;
+    renderBoard();
+    setStatus(`Hint: ${san}`, "ok");
+    return;
+  }
   if (!isHumanTurn()) {
     setStatus("Hint is only available on your turn.", "warn");
     return;
@@ -2155,6 +2198,10 @@ function showReviewModal(data) {
 
 async function runGameReview() {
   if (state.reviewBusy) return;
+  if (state.mode === "puzzle") {
+    setStatus("Game Review isn't available in puzzle mode.", "warn");
+    return;
+  }
   const hist = chess.history({ verbose: true });
   if (!hist.length) {
     setStatus("Play a few moves before running Game Review.", "warn");
@@ -2479,8 +2526,44 @@ function openHelp() {
 }
 
 // ── undo / redo / resign ─────────────────────────────────────────────────
+function undoPuzzleMove() {
+  const p = PUZZLES[state.puzzleIdx];
+  if (!p) return;
+  state.gen += 1;
+  const step = Math.max(0, state.puzzleStep - (state.puzzleStep % 2 === 1 ? 1 : 2));
+  chess.load(p.fen);
+  let last = null;
+  for (let i = 0; i < step; i++) {
+    const mv = uciToMove(p.solution[i]);
+    if (!mv) break;
+    const legal = findLegal(mv.from, mv.to, mv.promotion);
+    if (!legal) break;
+    const promotion = mv.promotion || legal.promotion || undefined;
+    try {
+      last = chess.move({ from: mv.from, to: mv.to, ...(promotion ? { promotion } : {}) }) || last;
+    } catch {
+      break;
+    }
+  }
+  state.puzzleStep = step;
+  state.lastMove = last ? { from: last.from, to: last.to } : null;
+  state.selected = null;
+  state.hint = null;
+  state.redo = [];
+  state.busy = false;
+  state.gameOver = false;
+  clearAnnotations();
+  resetAnalysis();
+  renderAll();
+  savePuzzleSession();
+  setStatus(step === 0 ? `${p.title} — find the move.` : "Move taken back — your move.", "ok");
+}
 function undoMove() {
   if (!canUndoMove()) return;
+  if (state.mode === "puzzle") {
+    undoPuzzleMove();
+    return;
+  }
   state.gen += 1;
   const moves = [];
   const pop = () => {
@@ -2691,7 +2774,14 @@ function wireEvents() {
   $("#puzzle-select").addEventListener("change", (e) => {
     startPuzzle(Number(e.target.value));
   });
-  $("#btn-new").addEventListener("click", newGame);
+  $("#btn-puzzle-restart").addEventListener("click", () => {
+    if (state.mode === "puzzle") startPuzzle(state.puzzleIdx, false);
+  });
+  $("#btn-puzzle-next").addEventListener("click", startNextPuzzle);
+  $("#btn-new").addEventListener("click", () => {
+    if (state.mode === "puzzle") startNextPuzzle();
+    else newGame();
+  });
   $("#btn-flip").addEventListener("click", flipBoard);
   $("#btn-settings").addEventListener("click", openSettings);
   $("#btn-help").addEventListener("click", openHelp);

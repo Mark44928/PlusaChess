@@ -216,6 +216,14 @@ body.no-anim .sq,body.no-anim .sq .piece,body.no-anim .evalbar>i{transition:none
 .controls button .ic{width:16px;height:16px}
 .controls #btn-resign{color:#ff9a90}
 .controls #btn-resign:hover{background:#5a2a27;color:#fff}
+body.puzzle-mode #btn-new,
+body.puzzle-mode #btn-redo,
+body.puzzle-mode #btn-resign,
+body.puzzle-mode #btn-review,
+body.puzzle-mode #btn-review2,
+body.puzzle-mode #btn-nav-review,
+body.puzzle-mode #mobile-bar button[data-proxy="#btn-redo"],
+body.puzzle-mode #mobile-bar button[data-proxy="#btn-resign"]{display:none}
 .move-list{display:grid;grid-template-columns:40px minmax(0,1fr) minmax(0,1fr);align-content:start;min-height:112px;max-height:236px;overflow-y:auto;border-radius:5px;background:#2a2826;font-size:13.5px;scrollbar-width:thin}
 .move-list > *{display:flex;align-items:center;min-height:28px;padding:4px 8px;background:rgba(255,255,255,.035)}
 .move-list > *:nth-child(6n+4),.move-list > *:nth-child(6n+5),.move-list > *:nth-child(6n+6){background:transparent}
@@ -322,7 +330,7 @@ textarea.export{width:100%;min-height:190px;font-family:var(--mono);font-size:12
 .review-spark .mid{stroke:rgba(255,255,255,.16);stroke-width:.5}
 .review-layout{display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr);gap:16px;align-items:start}
 .review-board-wrap{position:sticky;top:0}
-.review-board{position:relative;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));aspect-ratio:1/1;width:100%;border-radius:5px;overflow:hidden}
+.review-board{position:relative;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));aspect-ratio:1/1;width:100%;border-radius:5px;overflow:hidden}
 .review-board .sq{cursor:default}
 .review-board .piece{width:86%;height:86%}
 .review-arrows{z-index:5}
@@ -601,11 +609,13 @@ footer a:hover{color:#fff;text-decoration:underline}
           <div class="row setup-row" id="puzzle-row" style="display:none">
             <div class="field grow"><label for="puzzle-select">Puzzle</label><select id="puzzle-select"></select></div>
             <span class="pill" id="puzzle-info"></span>
+            <button id="btn-puzzle-restart" class="secondary" type="button" title="Restart this puzzle"><svg class="ic"><use href="#i-rotate"/></svg>Restart</button>
+            <button id="btn-puzzle-next" class="primary" type="button" title="Start the next puzzle"><svg class="ic"><use href="#i-play"/></svg>Next</button>
           </div>
         </div>
 
         <div class="controls" role="group" aria-label="Game actions">
-          <button id="btn-new" class="primary" type="button" title="Start a new game"><svg class="ic"><use href="#i-rotate"/></svg>New Game</button>
+          <button id="btn-new" class="primary" type="button" title="Start a new game"><svg class="ic"><use href="#i-rotate"/></svg><span class="btn-label">New Game</span></button>
           <button id="btn-undo" class="secondary" type="button" title="Undo move"><svg class="ic"><use href="#i-undo"/></svg>Undo</button>
           <button id="btn-redo" class="secondary" type="button" title="Redo move"><svg class="ic"><use href="#i-redo"/></svg>Redo</button>
           <button id="btn-flip" class="secondary" type="button" title="Flip board"><svg class="ic"><use href="#i-flip"/></svg>Flip</button>
