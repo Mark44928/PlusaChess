@@ -530,6 +530,10 @@ int main(int argc, char** argv) {
     std::string statusMsg = kMenuMsg;
     std::string inputBuf;
     bool showMenu = true;
+    int menuSel = 0;  // highlighted row on the Chess.com-style home screen
+    // Piece inventory at the start of the game for captured-material display
+    // ([Side][PieceType]); set on every reset / position load, undo-safe.
+    int baseCounts[2][7] = {};
     Square cursor{6, 4};  // starts on e2
     Square selected{-1, -1};
     std::vector<Square> legalTargets;  // destinations for the selected piece
@@ -966,8 +970,20 @@ int main(int argc, char** argv) {
     };
 
     // Wipe everything back to a fresh board in the current mode.
+    auto captureBaseline = [&]() {
+        for (int s = 0; s < 2; ++s)
+            for (int t = 0; t < 7; ++t) baseCounts[s][t] = 0;
+        for (int r = 0; r < 8; ++r)
+            for (int c = 0; c < 8; ++c) {
+                Piece p = board.at(Square{r, c});
+                if (p.type != PieceType::Empty)
+                    ++baseCounts[static_cast<int>(p.color)][static_cast<int>(p.type)];
+            }
+    };
+
     auto resetGameState = [&]() {
         board.reset();
+        captureBaseline();
         posHistory.clear();
         sans.clear();
         history.clear();
@@ -1151,6 +1167,7 @@ int main(int argc, char** argv) {
         pendingPuzzle = false;
         ai->busy = false;
         board.setFen(p.fen);
+        captureBaseline();
         boardFlipped = false;
         cursor = {6, 4};
         recordPosition();
@@ -1179,6 +1196,7 @@ int main(int argc, char** argv) {
         pendingLearn = false;
         ai->busy = false;
         board.setFen(c.fen);
+        captureBaseline();
         humanSide = board.sideToMove();
         boardFlipped = humanSide == Side::Black;
         cursor = humanSide == Side::Black ? Square{1, 4} : Square{6, 4};
@@ -1863,6 +1881,70 @@ int main(int argc, char** argv) {
         return rows;
     };
 
+    // Chess.com-style player bar: active-turn dot, name, material lead,
+    // clock, and captured pieces (opponent pieces missing from the game
+    // baseline). Rendered inside the board border, width 42 = board grid.
+    auto materialValue = [](PieceType t) -> int {
+        switch (t) {
+            case PieceType::Pawn: return 1;
+            case PieceType::Knight: case PieceType::Bishop: return 3;
+            case PieceType::Rook: return 5;
+            case PieceType::Queen: return 9;
+            default: return 0;
+        }
+    };
+    auto playerBar = [&](Side s) -> Element {
+        std::string name;
+        if (mode == Mode::PassAndPlay)
+            name = sideName(s);
+        else if (mode == Mode::VsAI)
+            name = (s == humanSide) ? std::string("You") : std::string(botAt(botIdx).name);
+        else if (mode == Mode::Battle) {
+            const BOpp& o = (s == Side::White) ? battleWhite : battleBlack;
+            name = (o.kind == 1) ? std::string("Stockfish") : std::string(botAt(o.botIdx).name);
+        } else if (mode == Mode::Puzzle)
+            name = (s == Side::White) ? std::string("You") : std::string("Opponent");
+        else if (mode == Mode::Learn)
+            name = (s == Side::White) ? std::string("You") : std::string("Coach");
+        else
+            name = sideName(s);
+        int wm = 0, bm = 0;
+        int cur[2][7] = {};
+        for (int r = 0; r < 8; ++r)
+            for (int c = 0; c < 8; ++c) {
+                Piece p = board.at(Square{r, c});
+                if (p.type == PieceType::Empty) continue;
+                ++cur[static_cast<int>(p.color)][static_cast<int>(p.type)];
+                int v = materialValue(p.type);
+                if (p.color == Side::White) wm += v; else bm += v;
+            }
+        int diff = wm - bm;
+        int adv = (s == Side::White) ? diff : -diff;
+        bool active = !gameOver && board.sideToMove() == s;
+        std::string left = std::string(active ? "● " : "  ") + name;
+        if (adv > 0) left += " +" + std::to_string(adv);
+        Side opp = s == Side::White ? Side::Black : Side::White;
+        std::string caps;
+        for (PieceType t : {PieceType::Queen, PieceType::Rook, PieceType::Bishop,
+                            PieceType::Knight, PieceType::Pawn}) {
+            int missing = baseCounts[static_cast<int>(opp)][static_cast<int>(t)] -
+                          cur[static_cast<int>(opp)][static_cast<int>(t)];
+            for (int k = 0; k < missing; ++k) caps += glyph(Piece{t, opp});
+        }
+        bool timed = (mode == Mode::PassAndPlay || mode == Mode::VsAI) &&
+                     (clockMs[0] > 0 || clockMs[1] > 0);
+        std::string clk = timed ? formatClockMs(clockMs[s == Side::White ? 0 : 1]) : std::string();
+        Element bar = hbox({
+            text(" " + truncText(left, 20)),
+            filler(),
+            clk.empty() ? text("") : text(clk + "  "),
+            text(truncText(caps, 10) + " ") | dim,
+        }) | size(WIDTH, EQUAL, 42);
+        if (active) bar = bar | color(Color::GreenLight) | bold;
+        else bar = bar | dim;
+        return bar;
+    };
+
     auto buildPgnDoc = [&]() {
         // The starting position decides move numbering (Black-to-move games
         // loaded from a FEN keep their fullmove number, e.g. "20... d5").
@@ -2123,6 +2205,47 @@ int main(int argc, char** argv) {
             lines.push_back(playerLine("Black", analysisSummary.black,
                                        analysisSummary.openB, analysisSummary.midB,
                                        analysisSummary.endB));
+            auto phaseScoreText = [](const analysis::PhaseStat& ps) -> std::string {
+                int sc = analysis::skillScore(ps);
+                return sc < 0 ? std::string("-") : std::to_string(sc);
+            };
+            auto reportRow = [&](const std::string& who, const analysis::PlayerSummary& ps,
+                                 const analysis::PhaseStat& o, const analysis::PhaseStat& m,
+                                 const analysis::PhaseStat& e) {
+                std::ostringstream os;
+                os << "Report " << who << " " << analysis::ratingLabel(ps.accuracy())
+                   << "  O " << phaseScoreText(o)
+                   << "  T " << analysis::tacticsScore(ps.inaccuracy, ps.mistake, ps.blunder)
+                   << "  S " << phaseScoreText(m)
+                   << "  E " << phaseScoreText(e);
+                return text(os.str());
+            };
+            auto tipLine = [&](const analysis::PlayerSummary& ps,
+                               const analysis::PhaseStat& o, const analysis::PhaseStat& m,
+                               const analysis::PhaseStat& e) -> std::string {
+                auto tips = analysis::reportTakeaways(ps, o.accuracy(), m.accuracy(),
+                                                       e.accuracy());
+                std::string out;
+                for (const auto& tip : tips) {
+                    if (!out.empty()) out += " ";
+                    out += tip;
+                }
+                return out;
+            };
+            lines.push_back(reportRow("White", analysisSummary.white, analysisSummary.openW,
+                                      analysisSummary.midW, analysisSummary.endW));
+            lines.push_back(text("        " + truncText(tipLine(analysisSummary.white,
+                                                                analysisSummary.openW,
+                                                                analysisSummary.midW,
+                                                                analysisSummary.endW), 66)) |
+                            dim);
+            lines.push_back(reportRow("Black", analysisSummary.black, analysisSummary.openB,
+                                      analysisSummary.midB, analysisSummary.endB));
+            lines.push_back(text("        " + truncText(tipLine(analysisSummary.black,
+                                                                analysisSummary.openB,
+                                                                analysisSummary.midB,
+                                                                analysisSummary.endB), 66)) |
+                            dim);
             if (!analysisCoach.empty())
                 lines.push_back(text("Engine  " + analysisCoach) | color(Color::CyanLight));
             lines.push_back(text("Eval  " + analysisSpark) | color(Color::CyanLight));
@@ -2200,7 +2323,67 @@ int main(int argc, char** argv) {
     auto renderer = Renderer([&] {
         if (overlay != Overlay::None) return renderOverlay();
 
-        Elements rows = boardRows(board, true);
+        if (showMenu) {
+            static const char* const kKeys[11] = {"1", "2", "3", "4", "5", "6",
+                                                   "d", "s", "C", "?", "q"};
+            int solvedPz = 0;
+            for (int i = 0; i < kPuzzleCount; ++i)
+                if (puzzleSolved & (1ULL << i)) ++solvedPz;
+            int solvedLearn = 0;
+            for (int i = 0; i < kChallengeCount; ++i)
+                if (learnSolved & (1ULL << i)) ++solvedLearn;
+            auto padM = [](std::string s, size_t w) {
+                if (s.size() < w) s.append(w - s.size(), ' ');
+                return s;
+            };
+            Elements mlines;
+            mlines.push_back(text("♞  PlusaChess") | bold | color(Color::GreenLight));
+            mlines.push_back(text("Play · Train · Analyse") | dim);
+            mlines.push_back(separator());
+            auto section = [&](const char* label) {
+                mlines.push_back(text(std::string(" ") + label) | bold | color(Color::YellowLight));
+            };
+            auto row = [&](int idx, const std::string& label, const std::string& detail) {
+                std::string s = " " + std::string(kKeys[idx]) + "  " + padM(label, 17) +
+                                " " + detail;
+                s = truncText(s, 52);
+                Element e = text(s);
+                if (idx == menuSel)
+                    e = e | bold | color(Color::Black) | bgcolor(Color::GreenLight);
+                else
+                    e = e | color(Color::GrayLight);
+                mlines.push_back(e);
+            };
+            section("PLAY");
+            row(0, "Play on Person", "two players, one keyboard");
+            row(1, "Play a Bot", std::string(botAt(botIdx).name) + " - " + botEloText(botAt(botIdx)));
+            row(2, "Blindfold", "board hidden, type moves");
+            row(3, "Battle", "watch two opponents play");
+            mlines.push_back(separator());
+            section("TRAIN");
+            row(4, "Puzzles", std::to_string(solvedPz) + "/" + std::to_string(kPuzzleCount) + " solved");
+            row(5, "Learn", std::to_string(solvedLearn) + "/" + std::to_string(kChallengeCount) + " solved");
+            mlines.push_back(separator());
+            section("OPTIONS");
+            row(6, "Pick opponent", std::string(botAt(botIdx).name) + " " + botEloText(botAt(botIdx)));
+            row(7, "Settings", "theme, side, clock, coach");
+            row(8, "Coach", coachOn ? "on - live Stockfish feedback" : "off");
+            row(9, "Help", "controls & rules");
+            row(10, "Quit", "leave PlusaChess");
+            std::string hint = (statusMsg == kMenuMsg)
+                ? std::string("Choose a mode - Up/Down + Enter, or press a number.")
+                : statusMsg;
+            Element hintEl = text(truncText(hint, 76)) | center | dim;
+            if (moveError) hintEl = text(truncText(hint, 76)) | center | color(Color::RedLight) | bold;
+            return vbox({
+                       text(""),
+                       vbox(std::move(mlines)) | border | size(WIDTH, EQUAL, 60) | center,
+                       text(""),
+                       hintEl,
+                       text("Tip: " + truncText(tipMsg, 64)) | center | dim,
+                   }) | center;
+        }
+
         Side stm = board.sideToMove();
 
         std::string modeStr = (mode == Mode::PassAndPlay)
@@ -2230,7 +2413,12 @@ int main(int argc, char** argv) {
                           text("The move list on the right stays visible.") | center | dim,
                       }) | border | center;
         } else {
-            boardEl = vbox(std::move(rows)) | border | center;
+            Elements bord = boardRows(board, true);
+            const Side topSide = boardFlipped ? Side::White : Side::Black;
+            const Side bottomSide = boardFlipped ? Side::Black : Side::White;
+            bord.insert(bord.begin(), playerBar(topSide));
+            bord.push_back(playerBar(bottomSide));
+            boardEl = vbox(std::move(bord)) | border | center;
         }
 
         // Move list panel (SAN), right of the board.
@@ -2564,6 +2752,7 @@ int main(int argc, char** argv) {
                     ChessBoard loaded;  // validate on a copy; keep board on failure
                     if (loaded.setFen(fenBuf)) {
                         board = loaded;
+                        captureBaseline();
                         posHistory.clear();
                         sans.clear();
                         history.clear();
@@ -2875,6 +3064,63 @@ int main(int argc, char** argv) {
 
         // --- Mode menu -----------------------------------------------------
         if (showMenu) {
+            constexpr int kMenuItems = 11;
+            if (event == Event::ArrowUp || event == Event::Character('k')) {
+                menuSel = (menuSel + kMenuItems - 1) % kMenuItems;
+                return true;
+            }
+            if (event == Event::ArrowDown || event == Event::Character('j')) {
+                menuSel = (menuSel + 1) % kMenuItems;
+                return true;
+            }
+            if (event == Event::Return) {
+                switch (menuSel) {
+                    case 0: mode = Mode::PassAndPlay; blind = false; startNewGame(); break;
+                    case 1: mode = Mode::VsAI; blind = false; startNewGame(); break;
+                    case 2: mode = Mode::VsAI; blind = true; startNewGame(); break;
+                    case 3:
+                        if (!ai->busy) {
+                            battleSelW = 0;
+                            battleSelB = 1;
+                            battleSide = 0;
+                            battleScroll = 0;
+                            overlay = Overlay::BattlePick;
+                        }
+                        break;
+                    case 4:
+                        if (!ai->busy) {
+                            puzzleSel = puzzleIdx;
+                            puzzleScroll = 0;
+                            overlay = Overlay::PuzzlePick;
+                        }
+                        break;
+                    case 5:
+                        if (!ai->busy) {
+                            learnSel = learnIdx;
+                            learnScroll = 0;
+                            overlay = Overlay::LearnPick;
+                        }
+                        break;
+                    case 6:
+                        botSel = botIdx;
+                        botScroll = 0;
+                        overlay = Overlay::BotPick;
+                        break;
+                    case 7: overlay = Overlay::Settings; break;
+                    case 8:
+                        coachOn = !coachOn;
+                        saveCoach(coachOn ? 1 : 0);
+                        if (!coachOn) coachMsg.clear();
+                        statusMsg = coachOn
+                            ? "Coach on - get live Stockfish feedback on each move."
+                            : "Coach off.";
+                        moveError = false;
+                        break;
+                    case 9: overlay = Overlay::Help; break;
+                    case 10: screen.ExitLoopClosure()(); break;
+                }
+                return true;
+            }
             if (event == Event::Character('?') || event == Event::F1) {
                 overlay = Overlay::Help;
                 return true;

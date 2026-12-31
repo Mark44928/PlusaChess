@@ -601,6 +601,24 @@ int main(int, char** argv) {
             {"e5", "", Verdict::Excellent, 100.0, 0, 45.0, 45.0, false, 1, "+0.2", "1... "},
         };
         assert(coachLine(summarize(clean), clean) == "100% vs 100% accuracy - clean game");
+        // Report Card helpers (Chess.com-style; mirrored in data.js).
+        assert(std::string(ratingLabel(92.0)) == "Masterpiece");
+        assert(std::string(ratingLabel(75.0)) == "Good");
+        assert(std::string(ratingLabel(50.0)) == "Beginner");
+        assert(tacticsScore(0, 0, 1) == 82);
+        assert(tacticsScore(1, 2, 1) == 63);
+        assert(skillScore(s.openW) == 60);
+        assert(skillScore(s.midW) == -1);
+        auto badTips = reportTakeaways(s.white, s.openW.accuracy(), s.midW.accuracy(),
+                                       s.endW.accuracy());
+        assert(badTips.size() == 1 && badTips[0] == "Cut the blunders (1).");
+        PlayerSummary cleanPs;
+        cleanPs.plies = 4;
+        cleanPs.accSum = 352.0;
+        auto cleanTips = reportTakeaways(cleanPs, 88.0, 60.0, -1.0);
+        assert(cleanTips.size() == 2);
+        assert(cleanTips[0] == "Sharp opening (88%).");
+        assert(cleanTips[1] == "No blunders - clean calculation.");
     }
 
     // Opening recognition: longest SAN prefix wins, marks ignored, empty ok.
@@ -904,6 +922,43 @@ EOF
         pass=$((pass+1))
     else
         echo "FAIL: openings/time-controls mirror (headers vs data.js/app.js)"
+        fail=$((fail+1))
+    fi
+else
+    pass=$((pass+1))  # skipped: no node
+fi
+
+# Part 2 helpers: Report Card + Puzzle Points math in data.js must agree
+# with the C++ pins above, and the web wiring must reference them.
+if command -v node >/dev/null 2>&1; then
+    if node -e '
+const fs = require("fs"), path = require("path");
+const root = process.argv[1];
+(async () => {
+  const d = await import("file://" + path.join(root, "data.js"));
+  const out = [
+    d.reportRating(92), d.reportRating(75), d.reportRating(50),
+    d.tacticsScore({ Blunder: 1 }), d.tacticsScore({ Blunder: 1, Mistake: 2, Inaccuracy: 1 }),
+    d.reportTakeaways({ Blunder: 1 }, [60, -1, -1]).join("|"),
+    d.reportTakeaways({}, [88, 60, -1]).join("|"),
+    d.puzzleTier(260).name, d.puzzleTier(3100).name,
+    String(d.puzzlePointsFor("Hard", 0)), String(d.puzzlePointsFor("Easy", 2)),
+  ].join(";");
+  const want = "Masterpiece;Good;Beginner;82;63;Cut the blunders (1).;Sharp opening (88%).|No blunders - clean calculation.;Bronze;Legend;25;17";
+  if (out !== want) { console.error("Part 2 helpers mismatch: " + out); process.exit(1); }
+  const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  for (const needle of ["reportCardHtml", "openBoardEditor", "syncPuzzlePoints", "breakPuzzleStreak", "loadGameFrom", "ed-board"]) {
+    if (!app.includes(needle)) { console.error("app.js missing " + needle); process.exit(1); }
+  }
+  for (const needle of ["id=\"puzzle-points\"", "id=\"btn-nav-editor\"", "id=\"i-edit\""]) {
+    if (!html.includes(needle)) { console.error("index.html missing " + needle); process.exit(1); }
+  }
+})().catch((e) => { console.error(String(e)); process.exit(1); });
+' "$(cd "$(dirname "$0")/.." && pwd)"; then
+        pass=$((pass+1))
+    else
+        echo "FAIL: Report Card / Puzzle Points / Board Editor checks"
         fail=$((fail+1))
     fi
 else

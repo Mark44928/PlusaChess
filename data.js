@@ -1729,3 +1729,55 @@ export const COACHES = [
   "hint": "Follow the scent: what becomes stronger if you move it?"
  }
 ];
+
+// Chess.com-style Game Review Report Card (pure helpers; mirrored in
+// src/analysis.h and pinned by tests/smoke.sh).
+export function reportRating(accuracy) {
+  if (accuracy >= 90) return "Masterpiece";
+  if (accuracy >= 80) return "Excellent";
+  if (accuracy >= 70) return "Good";
+  if (accuracy >= 55) return "Needs work";
+  return "Beginner";
+}
+export function tacticsScore(counts) {
+  const c = counts || {};
+  return Math.max(0, Math.min(100, 100 - 18 * (c.Blunder || 0) - 8 * (c.Mistake || 0) - 3 * (c.Inaccuracy || 0)));
+}
+export function reportTakeaways(counts, phaseAvgs) {
+  const c = counts || {};
+  const phases = [["Opening", (phaseAvgs || [])[0]], ["Middlegame", (phaseAvgs || [])[1]], ["Endgame", (phaseAvgs || [])[2]]];
+  let best = null;
+  for (const [name, v] of phases) {
+    if (typeof v === "number" && v >= 0 && (!best || v > best[1])) best = [name, v];
+  }
+  const out = [];
+  if (best && best[1] >= 75) out.push(`Sharp ${best[0].toLowerCase()} (${Math.round(best[1])}%).`);
+  if (c.Blunder) out.push(`Cut the blunders (${c.Blunder}).`);
+  else if (c.Mistake) out.push(`Cut the mistakes (${c.Mistake}).`);
+  else if (c.Inaccuracy) out.push(`Tighten up: ${c.Inaccuracy} ${c.Inaccuracy === 1 ? "inaccuracy" : "inaccuracies"}.`);
+  else out.push("No blunders - clean calculation.");
+  return out;
+}
+
+// Puzzle Points (Chess.com 2026 progression): tiers + solve reward.
+export const PUZZLE_TIERS = [
+  { name: "Wood", min: 0 },
+  { name: "Stone", min: 100 },
+  { name: "Bronze", min: 250 },
+  { name: "Silver", min: 500 },
+  { name: "Crystal", min: 900 },
+  { name: "Elite", min: 1400 },
+  { name: "Champion", min: 2000 },
+  { name: "Legend", min: 3000 },
+];
+export function puzzleTier(points) {
+  let idx = 0;
+  for (let i = 0; i < PUZZLE_TIERS.length; i++) if (points >= PUZZLE_TIERS[i].min) idx = i;
+  const cur = PUZZLE_TIERS[idx];
+  const next = PUZZLE_TIERS[idx + 1] || null;
+  return { name: cur.name, min: cur.min, next: next ? next.min : null, nextName: next ? next.name : null };
+}
+export function puzzlePointsFor(tier, streak) {
+  const base = tier === "Hard" ? 25 : tier === "Medium" ? 20 : 15;
+  return base + Math.min(6, Math.max(0, streak || 0));
+}

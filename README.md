@@ -36,6 +36,13 @@ glyph inline. Move sounds cover quiet moves, captures, castling, promotion,
 check and game end. Stockfish runs locally as a Web Worker (vendored
 `vendor/stockfish.js` + `vendor/stockfish.wasm`).
 
+The Chess.com-style Part 2 pass adds a **Report Card** to Game Review
+(per-player rating plus Opening, Tactics, Strategy and Endgame scores with
+takeaways), a **Board Editor** for setting up any position on a 8x8 grid
+with a piece palette, side-to-move and castling toggles, FEN load and
+"Load position", and **Puzzle Points** (tiers Wood through Legend, solve
+streaks and a progress pill in puzzle mode; saved in localStorage).
+
 Start it locally with:
 
 ```sh
@@ -52,6 +59,12 @@ python3 -m http.server 8080 --bind 127.0.0.1
 
 ## Features
 
+- **Home screen**: a Chess.com-style grouped menu (PLAY, TRAIN, OPTIONS).
+  Move the highlight with Up/Down or j/k and press Enter, or use the number
+  and letter hotkeys (`1`-`6`, `d`, `s`, `C`, `?`, `q`).
+- **Player bars**: each side shows its name, active-turn dot, material lead,
+  clock and captured opponent pieces (derived from the game's starting
+  inventory), wrapped around the board.
 - **Play on Person**: two humans take turns on the same terminal. `v` (or
   Settings, via `s` at the menu) flips the board so each player sees their own
   pieces at the bottom.
@@ -114,9 +127,10 @@ python3 -m http.server 8080 --bind 127.0.0.1
   Stockfish. Per-move verdicts (★ Best, ! Excellent, ✓ Good, ?! Inaccuracy,
   ? Mistake, ?? Blunder), accuracy % and ACPL per player, phase splits, an
   eval glyph strip, a board preview that follows the move selection, "best
-  was …" hints on the bad moves, and a one-line **engine summary** (worst
-  blunder plus accuracy comparison) computed from the analysis. No network
-  needed.
+  was …" hints on the bad moves, a one-line **engine summary** (worst
+  blunder plus accuracy comparison) computed from the analysis, and a
+  **Report Card** (rating label plus Opening, Tactics, Strategy and Endgame
+  scores with takeaway lines). No network needed.
 - Bold Unicode chess pieces on a colored board with file/rank coordinates.
 - Two ways to move: **arrows + Enter** (the easy way, no typing) or typed
   algebraic (`e2e4`).
@@ -186,7 +200,8 @@ precedence. See [Rules & Engine](#rules--engine).
 ./plusachess
 ```
 
-On launch, pick a mode:
+On launch, a grouped home screen lists the modes (Up/Down or j/k + Enter, or
+the hotkeys):
 
 - `[1]` Play on Person
 - `[2]` Play a Bot (you play White by default; change side in Settings)

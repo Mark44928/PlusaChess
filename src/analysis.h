@@ -335,5 +335,53 @@ inline Summary summarize(const std::vector<Ply>& plies) {
     return s;
 }
 
+// Chess.com-style Report Card helpers (mirrored in data.js, pinned by the
+// smoke suite). Rating label, tactics score from error counts, and the
+// takeaway lines shown next to each player in Game Review.
+inline const char* ratingLabel(double accuracy) {
+    if (accuracy >= 90.0) return "Masterpiece";
+    if (accuracy >= 80.0) return "Excellent";
+    if (accuracy >= 70.0) return "Good";
+    if (accuracy >= 55.0) return "Needs work";
+    return "Beginner";
+}
+
+inline int tacticsScore(int inaccuracy, int mistake, int blunder) {
+    int v = 100 - 18 * blunder - 8 * mistake - 3 * inaccuracy;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    return v;
+}
+
+inline int skillScore(const PhaseStat& ps) {
+    return ps.plies ? static_cast<int>(ps.accuracy() + 0.5) : -1;
+}
+
+inline std::vector<std::string> reportTakeaways(const PlayerSummary& ps, double openAcc,
+                                                double midAcc, double endAcc) {
+    const char* names[3] = {"opening", "middlegame", "endgame"};
+    const double avgs[3] = {openAcc, midAcc, endAcc};
+    int best = -1;
+    for (int i = 0; i < 3; ++i) {
+        if (avgs[i] >= 0.0 && (best < 0 || avgs[i] > avgs[best])) best = i;
+    }
+    std::vector<std::string> out;
+    if (best >= 0 && avgs[best] >= 75.0) {
+        out.push_back(std::string("Sharp ") + names[best] + " (" +
+                      std::to_string(static_cast<int>(avgs[best] + 0.5)) + "%).");
+    }
+    if (ps.blunder) {
+        out.push_back("Cut the blunders (" + std::to_string(ps.blunder) + ").");
+    } else if (ps.mistake) {
+        out.push_back("Cut the mistakes (" + std::to_string(ps.mistake) + ").");
+    } else if (ps.inaccuracy) {
+        out.push_back("Tighten up: " + std::to_string(ps.inaccuracy) +
+                      (ps.inaccuracy == 1 ? " inaccuracy." : " inaccuracies."));
+    } else {
+        out.push_back("No blunders - clean calculation.");
+    }
+    return out;
+}
+
 }  // namespace analysis
 }  // namespace plusachess

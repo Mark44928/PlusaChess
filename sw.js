@@ -1,4 +1,4 @@
-const CACHE = "PlusaChess-pwa-v12";
+const CACHE = "PlusaChess-pwa-v13";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {

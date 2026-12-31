@@ -1,5 +1,5 @@
 import { Chess } from "./vendor/chess.js";
-import { BOTS, PUZZLES, CHALLENGES, OPENINGS, COACHES } from "./data.js";
+import { BOTS, PUZZLES, CHALLENGES, OPENINGS, COACHES, reportRating, tacticsScore, reportTakeaways, puzzleTier, puzzlePointsFor } from "./data.js";
 import { Stockfish } from "./engine.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -8,6 +8,7 @@ const FILES = "abcdefgh";
 const WIN_LINES = new Set();
 const STORE_PUZZLES = "plusachess_web_puzzles";
 const STORE_PUZZLE_SESSION = "plusachess_web_puzzle_session";
+const STORE_PUZZLE_POINTS = "plusachess_web_puzzle_points";
 const STORE_LEARN = "plusachess_web_learn";
 const STORE_LEARN_IDX = "plusachess_web_learn_idx";
 const PUZZLE_ORDER_VERSION = 2;
@@ -71,6 +72,7 @@ const state = {
   puzzleIdx: 0,
   puzzleStep: 0,
   puzzleSolved: loadSolved(),
+  puzzlePoints: loadPuzzlePoints(),
   learnIdx: loadLearnIdx(),
   learnStep: 0,
   learnHints: 0,
@@ -401,6 +403,42 @@ function saveSolved() {
   } catch {
     /* ignore */
   }
+}
+function loadPuzzlePoints() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORE_PUZZLE_POINTS) || "null");
+    if (raw && Number.isFinite(raw.points)) {
+      return { points: Math.max(0, Math.round(raw.points)), streak: Math.max(0, raw.streak || 0), best: Math.max(0, raw.best || 0) };
+    }
+  } catch {
+    /* ignore */
+  }
+  return { points: 0, streak: 0, best: 0 };
+}
+function savePuzzlePoints() {
+  try {
+    localStorage.setItem(STORE_PUZZLE_POINTS, JSON.stringify(state.puzzlePoints));
+  } catch {
+    /* ignore */
+  }
+}
+function syncPuzzlePoints() {
+  const el = $("#puzzle-points");
+  if (!el) return;
+  const pp = state.puzzlePoints || { points: 0, streak: 0, best: 0 };
+  if (state.mode === "puzzle") {
+    const t = puzzleTier(pp.points);
+    el.textContent = `${t.name} · ${pp.points} pts · streak ${pp.streak}${t.nextName ? ` · ${t.nextName} at ${t.next}` : " · max tier"}`;
+    el.style.display = "inline-flex";
+  } else {
+    el.style.display = "none";
+  }
+}
+function breakPuzzleStreak() {
+  if (!state.puzzlePoints.streak) return;
+  state.puzzlePoints.streak = 0;
+  savePuzzlePoints();
+  syncPuzzlePoints();
 }
 function loadPuzzleSession() {
   try {
@@ -1355,6 +1393,7 @@ function renderStatus() {
   // (and their mobile proxies) so Undo never looks enabled when it's blocked.
   const undoBtn = $("#btn-undo");
   if (undoBtn) undoBtn.disabled = !canUndoMove();
+  syncPuzzlePoints();
   const redoBtn = $("#btn-redo");
   if (redoBtn) redoBtn.disabled = state.redo.length === 0 || state.mode === "battle" || state.mode === "puzzle" || state.mode === "learn" || state.busy;
   syncMobileBar();
@@ -1741,6 +1780,7 @@ function applyAndAfter(moveObj, byHuman = true) {
     const uci = moveObj.from + moveObj.to + (moveObj.promotion || "");
     if (uci !== expected) {
       state.selected = null;
+      if (state.mode === "puzzle") breakPuzzleStreak();
       renderBoard();
       setStatus(state.mode === "learn" ? "Not the move — use Hint for a nudge." : "Not the solution move — try again.", "err");
       playSound("illegal");
@@ -1981,6 +2021,7 @@ function submitTypedMove() {
     const uci = moveToUci(legal);
     const expected = drill.solution[step];
     if (uci !== expected) {
+      if (state.mode === "puzzle") breakPuzzleStreak();
       setStatus(state.mode === "learn" ? "Not the move — use Hint for a nudge." : "Not the solution move — try again.", "err");
       return;
     }
@@ -2105,13 +2146,22 @@ function puzzleSolvedNow() {
   state.gen += 1;
   state.gameOver = true;
   state.busy = false;
+  const firstSolve = !state.puzzleSolved.has(state.puzzleIdx);
   state.puzzleSolved.add(state.puzzleIdx);
   saveSolved();
+  let gain = 0;
+  if (firstSolve) {
+    state.puzzlePoints.streak += 1;
+    state.puzzlePoints.best = Math.max(state.puzzlePoints.best, state.puzzlePoints.streak);
+    gain = puzzlePointsFor(p.tier, state.puzzlePoints.streak);
+    state.puzzlePoints.points += gain;
+    savePuzzlePoints();
+  }
   clearPuzzleSession();
   populateSelectors();
   renderAll();
-  setStatus(`Puzzle solved! (${p.tier})`, "ok");
-  showGameOver("Puzzle solved!", p.title);
+  setStatus(`Puzzle solved! (${p.tier})${gain ? ` +${gain} pts` : ""}`, "ok");
+  showGameOver("Puzzle solved!", p.title + (gain ? ` · +${gain} points` : ""));
 }
 
 function puzzleAdvance() {
@@ -3074,6 +3124,22 @@ async function analyseGame(gen, runId, onProgress) {
   return { plies, white, black, wa, ba, coach, pts, areaPts };
 }
 
+function reportCardHtml(label, color, side, acc) {
+  const avgPhase = (arr) => (arr && arr.length ? arr.reduce((x, y) => x + y, 0) / arr.length : -1);
+  const phases = [1, 2, 3].map((i) => avgPhase(side.phases[i]));
+  const skills = [
+    ["Opening", phases[0]],
+    ["Tactics", tacticsScore(side.counts)],
+    ["Strategy", phases[1]],
+    ["Endgame", phases[2]],
+  ];
+  const tips = reportTakeaways(side.counts, phases);
+  return `<div class="rc-player ${color}">
+      <div class="rc-top"><span>${label}</span><em>${escHtml(reportRating(acc))}</em></div>
+      ${skills.map(([name, v]) => `<div class="rc-skill"><span>${name}</span><i><b style="width:${v < 0 ? 0 : Math.max(0, Math.min(100, v))}%"></b></i><em>${v < 0 ? "–" : Math.round(v)}</em></div>`).join("")}
+      <ul class="rc-takeaways">${tips.map((x) => `<li>${escHtml(x)}</li>`).join("")}</ul>
+    </div>`;
+}
 function showReviewModal(data) {
   const { plies, white, black, wa, ba, coach: coachNote, pts, areaPts } = data;
   const persona = currentCoach();
@@ -3101,6 +3167,10 @@ function showReviewModal(data) {
     `<div class="review-head"><h2>Game Review</h2><span class="review-sub">${plies.length} moves analysed</span></div>
      <div class="review-wrap">
        <div class="review-summary">${summary("White", white, wa, "w")}${summary("Black", black, ba, "b")}</div>
+       <div class="report-card">
+         <div class="rc-head"><h3>Report Card</h3><span>Openings · Tactics · Strategy · Endgames</span></div>
+         <div class="rc-grid">${reportCardHtml("White", "w", white, wa)}${reportCardHtml("Black", "b", black, ba)}</div>
+       </div>
        <div class="review-coach"><span class="coach-av" style="background:${persona.accent}26"><img src="vendor/pieces/${persona.avatar}.svg" alt="${escHtml(persona.name)}"></span><p><strong>${escHtml(persona.name)} (${escHtml(persona.title)}):</strong> ${escHtml(coachNote)}</p></div>
        <svg class="review-spark" viewBox="0 0 100 76" preserveAspectRatio="none" role="img" aria-label="Evaluation graph"><line class="mid" x1="0" y1="38" x2="100" y2="38"/><polygon class="eval-area" points="${areaPts}"/><polyline class="eval-line" points="${pts}"/></svg>
        <div class="review-layout">
@@ -3313,6 +3383,48 @@ function showFen() {
     }
   );
 }
+function loadGameFrom(raw, isPgn) {
+  // Validate on a scratch board first so a bad paste cannot corrupt the game.
+  const next = new Chess();
+  if (isPgn) next.loadPgn(raw);
+  else next.load(raw);
+  state.gen += 1;
+  chess.load(new Chess().fen());
+  if (isPgn) chess.loadPgn(raw);
+  else chess.load(raw);
+  const headers = isPgn && chess.header ? chess.header() : {};
+  state.startFen = headers.FEN || (isPgn ? START_FEN : chess.fen());
+  state.mode = "pvp";
+  $$("#modes button").forEach((b) => {
+    const active = b.dataset.mode === "pvp";
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  state.gameOver = false;
+  state.busy = false;
+  state.battleRunning = false;
+  state.blind = false;
+  state.selected = null;
+  state.orientation = "w";
+  state.redo = [];
+  const hist = chess.history({ verbose: true });
+  const last = hist[hist.length - 1];
+  state.lastMove = last ? { from: last.from, to: last.to } : null;
+  state.hint = null;
+  state.viewPly = null;
+  state.games = {};
+  stopClock(true);
+  clearAnnotations();
+  clearTimeout(state.chatTimer);
+  setChat("");
+  resetAnalysis();
+  closeOverlay();
+  renderAll();
+  setStatus("Position loaded.");
+  checkGameOver();
+  if (!state.gameOver) scheduleAutoAnalyse();
+}
+
 function showImport() {
   setOverlay(
     `<h2>Import FEN or PGN</h2><textarea class="export" id="ov-text" placeholder="Paste FEN or PGN…"></textarea>
@@ -3324,45 +3436,7 @@ function showImport() {
         if (!raw) return closeOverlay();
         const isPgn = raw.includes("[") || /(^|\s)\d+\.\s*\S/.test(raw);
         try {
-          // Validate on a scratch board first so a bad paste cannot corrupt the game.
-          const next = new Chess();
-          if (isPgn) next.loadPgn(raw);
-          else next.load(raw);
-          state.gen += 1;
-          chess.load(new Chess().fen());
-          if (isPgn) chess.loadPgn(raw);
-          else chess.load(raw);
-          const headers = isPgn && chess.header ? chess.header() : {};
-          state.startFen = headers.FEN || (isPgn ? START_FEN : chess.fen());
-          state.mode = "pvp";
-          $$("#modes button").forEach((b) => {
-            const active = b.dataset.mode === "pvp";
-            b.classList.toggle("active", active);
-            b.setAttribute("aria-selected", active ? "true" : "false");
-          });
-          state.gameOver = false;
-          state.busy = false;
-          state.battleRunning = false;
-          state.blind = false;
-          state.selected = null;
-          state.orientation = "w";
-          state.redo = [];
-          const hist = chess.history({ verbose: true });
-          const last = hist[hist.length - 1];
-          state.lastMove = last ? { from: last.from, to: last.to } : null;
-          state.hint = null;
-          state.viewPly = null;
-          state.games = {};
-          stopClock(true);
-          clearAnnotations();
-          clearTimeout(state.chatTimer);
-          setChat("");
-          resetAnalysis();
-          closeOverlay();
-          renderAll();
-          setStatus("Position loaded.");
-          checkGameOver();
-          if (!state.gameOver) scheduleAutoAnalyse();
+          loadGameFrom(raw, isPgn);
         } catch (err) {
           const em = modal.querySelector("#ov-err");
           if (em) em.textContent = "Invalid FEN/PGN: " + err.message;
@@ -3371,6 +3445,168 @@ function showImport() {
       };
       modal.querySelector("#ov-close").onclick = closeOverlay;
     }
+  );
+}
+
+function openBoardEditor() {
+  const FILES = "abcdefgh";
+  const cur = new Chess();
+  try { cur.load(chess.fen()); } catch { cur.load(START_FEN); }
+  let grid = Array.from({ length: 8 }, () => Array(8).fill(null));
+  let turn = "w";
+  let castle = new Set(["K", "Q", "k", "q"]);
+  let tool = { color: "w", type: "q" };
+  const loadIntoEditor = (fen) => {
+    const t = new Chess();
+    t.load(fen);
+    const board = t.board();
+    grid = Array.from({ length: 8 }, () => Array(8).fill(null));
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+      const cell = board[r][c];
+      if (cell) grid[r][c] = { color: cell.color, type: cell.type };
+    }
+    const parts = t.fen().split(" ");
+    turn = parts[1] === "b" ? "b" : "w";
+    castle = new Set(parts[2] && parts[2] !== "-" ? parts[2].split("") : []);
+  };
+  const gridFen = () => {
+    const rows = [];
+    for (let r = 0; r < 8; r++) {
+      let row = "", empty = 0;
+      for (let c = 0; c < 8; c++) {
+        const p = grid[r][c];
+        if (!p) { empty++; continue; }
+        if (empty) { row += empty; empty = 0; }
+        row += p.color === "w" ? p.type.toUpperCase() : p.type;
+      }
+      if (empty) row += empty;
+      rows.push(row);
+    }
+    const rights = ["K", "Q", "k", "q"].filter((x) => castle.has(x)).join("") || "-";
+    return `${rows.join("/")} ${turn} ${rights} - 0 1`;
+  };
+  loadIntoEditor(cur.fen());
+  const palette = [
+    ["w", "k"], ["w", "q"], ["w", "r"], ["w", "b"], ["w", "n"], ["w", "p"],
+    ["b", "k"], ["b", "q"], ["b", "r"], ["b", "b"], ["b", "n"], ["b", "p"],
+  ];
+  const castleLabels = [["K", "White O-O"], ["Q", "White O-O-O"], ["k", "Black O-O"], ["q", "Black O-O-O"]];
+  setOverlay(
+    `<h2>Board Editor</h2>
+     <div class="ed-wrap">
+       <div class="ed-layout">
+         <div class="ed-board" id="ed-board" role="grid" aria-label="Editable chess board"></div>
+         <div class="ed-controls" id="ed-controls">
+           <div><span class="field"><label>Piece palette</label></span>
+             <div class="ed-palette" id="ed-palette">
+               ${palette.map(([c, t]) => `<button type="button" data-color="${c}" data-type="${t}" title="${c === "w" ? "White" : "Black"} ${t.toUpperCase()}"><img src="vendor/pieces/${c}${t.toUpperCase()}.svg" alt="${c === "w" ? "White" : "Black"} ${t.toUpperCase()}"></button>`).join("")}
+               <button type="button" class="trash" data-tool="erase" title="Erase square">⌫</button>
+             </div>
+           </div>
+           <div class="ed-row">
+             <label>Side to move <select id="ed-turn"><option value="w">White</option><option value="b">Black</option></select></label>
+           </div>
+           <div class="ed-row">${castleLabels.map(([v, label]) => `<label><input type="checkbox" data-castle="${v}"> ${label}</label>`).join("")}</div>
+           <div class="ed-row">
+             <button type="button" id="ed-start" class="secondary">Start position</button>
+             <button type="button" id="ed-empty" class="secondary">Empty board</button>
+           </div>
+           <label class="field"><span>FEN</span><input type="text" id="ed-fen" class="ed-fen" spellcheck="false" autocomplete="off"></label>
+           <div class="ed-row">
+             <button type="button" id="ed-loadfen" class="secondary">Load FEN</button>
+             <button type="button" id="ed-apply" class="primary">Load position</button>
+             <button type="button" id="ed-cancel" class="ghost">Cancel</button>
+           </div>
+           <p id="ed-err" role="alert" style="color:#ff8a80;font-size:13px;margin:0"></p>
+         </div>
+       </div>
+     </div>`,
+    (modal) => {
+      const boardEl = modal.querySelector("#ed-board");
+      const fenEl = modal.querySelector("#ed-fen");
+      const errEl = modal.querySelector("#ed-err");
+      const turnEl = modal.querySelector("#ed-turn");
+      const syncControls = () => {
+        turnEl.value = turn;
+        for (const cb of modal.querySelectorAll("[data-castle]")) cb.checked = castle.has(cb.dataset.castle);
+        fenEl.value = gridFen();
+      };
+      const renderEd = () => {
+        let html = "";
+        for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+          const p = grid[r][c];
+          const sq = FILES[c] + (8 - r);
+          const light = (r + c) % 2 === 0;
+          html += `<div class="sq ${light ? "light" : "dark"}" data-r="${r}" data-c="${c}" data-square="${sq}" role="gridcell">`;
+          if (p) html += `<img class="piece ${p.color}" src="vendor/pieces/${p.color}${p.type.toUpperCase()}.svg" alt="${p.color === "w" ? "White" : "Black"} ${p.type.toUpperCase()}">`;
+          html += `</div>`;
+        }
+        boardEl.innerHTML = html;
+        for (const el of boardEl.querySelectorAll(".sq")) {
+          const r = Number(el.dataset.r), c = Number(el.dataset.c);
+          el.onclick = () => {
+            grid[r][c] = tool === "erase" ? null : { color: tool.color, type: tool.type };
+            errEl.textContent = "";
+            renderEd();
+          };
+          el.oncontextmenu = (e) => {
+            e.preventDefault();
+            grid[r][c] = null;
+            renderEd();
+          };
+        }
+        syncControls();
+      };
+      const selectPalette = (btn) => {
+        for (const b of modal.querySelectorAll("#ed-palette button")) b.classList.toggle("sel", b === btn);
+        tool = btn.dataset.tool === "erase" ? "erase" : { color: btn.dataset.color, type: btn.dataset.type };
+      };
+      for (const btn of modal.querySelectorAll("#ed-palette button")) btn.onclick = () => selectPalette(btn);
+      const initialPal = modal.querySelector('#ed-palette button[data-color="w"][data-type="q"]');
+      if (initialPal) selectPalette(initialPal);
+      turnEl.onchange = () => { turn = turnEl.value; fenEl.value = gridFen(); };
+      for (const cb of modal.querySelectorAll("[data-castle]")) {
+        cb.onchange = () => {
+          if (cb.checked) castle.add(cb.dataset.castle);
+          else castle.delete(cb.dataset.castle);
+          fenEl.value = gridFen();
+        };
+      }
+      fenEl.oninput = () => { errEl.textContent = ""; };
+      modal.querySelector("#ed-start").onclick = () => {
+        loadIntoEditor(START_FEN);
+        errEl.textContent = "";
+        renderEd();
+      };
+      modal.querySelector("#ed-empty").onclick = () => {
+        grid = Array.from({ length: 8 }, () => Array(8).fill(null));
+        turn = "w";
+        castle = new Set();
+        renderEd();
+      };
+      modal.querySelector("#ed-loadfen").onclick = () => {
+        try {
+          loadIntoEditor(fenEl.value.trim());
+          errEl.textContent = "";
+          renderEd();
+        } catch (err) {
+          errEl.textContent = "Invalid FEN: " + err.message;
+        }
+      };
+      modal.querySelector("#ed-apply").onclick = () => {
+        const fen = gridFen();
+        try {
+          const check = new Chess();
+          check.load(fen);
+          loadGameFrom(fen, false);
+        } catch (err) {
+          errEl.textContent = "Invalid position: " + err.message;
+        }
+      };
+      modal.querySelector("#ed-cancel").onclick = closeOverlay;
+      renderEd();
+    },
+    "modal-editor"
   );
 }
 
@@ -3700,6 +3936,10 @@ function wireEvents() {
     closeNav();
     $("#btn-import").click();
   });
+  $("#btn-nav-editor").addEventListener("click", () => {
+    closeNav();
+    openBoardEditor();
+  });
   $("#btn-sound").addEventListener("click", () => {
     state.soundOn = !state.soundOn;
     try {
@@ -3855,6 +4095,7 @@ function wireEvents() {
   $("#btn-pgn").addEventListener("click", showPgn);
   $("#btn-fen").addEventListener("click", showFen);
   $("#btn-import").addEventListener("click", showImport);
+  $("#btn-editor").addEventListener("click", openBoardEditor);
   $("#btn-copy").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(buildPgn());

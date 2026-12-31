@@ -275,4 +275,23 @@ Makefile
   to play. Mouse/touch input was removed at the user's request — the app
   calls `screen.TrackMouse(false)`, so terminals keep normal mouse
   behavior. Do not reintroduce click handling without a fresh verdict.
+- Chess.com Part 2 (home screen, player bars, report card):
+  `showMenu` returns the grouped home screen before any board render;
+  `menuSel` indexes 11 rows and Up/Down/j/k + Enter must stay in sync with the
+  direct hotkeys (`1`-`6`, `d`, `s`, `C`, `?`, `q`). Player bars sit inside
+  the board border (width 42) and derive captured pieces from
+  `baseCounts` minus the current board counts - `baseCounts` is captured in
+  `resetGameState`, `startPuzzle`, `startLearn` and the Load-FEN path, and is
+  never restored on undo (computing from the board keeps it undo-safe).
+  `analysis.h` helpers `ratingLabel`, `tacticsScore`, `skillScore` and
+  `reportTakeaways` are mirrored by `reportRating`, `tacticsScore` and
+  `reportTakeaways` in `data.js` and pinned by `tests/smoke.sh`; change
+  both sides together.
+- Web Part 2: the Board Editor reuses `loadGameFrom` (same state reset as
+  Import, so loaded positions land in PvP with `startFen` preserved). Puzzle
+  Points live in localStorage `plusachess_web_puzzle_points`; only the first
+  solve of a puzzle awards points, a wrong move resets the streak, and the
+  tier/progress pill is refreshed from `renderStatus`. The Game Review Report
+  Card uses the `data.js` helpers above. Bump `sw.js` `CACHE` whenever static
+  assets change (currently `PlusaChess-pwa-v13`).
 - Run `make check` before claiming done.

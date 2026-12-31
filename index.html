@@ -414,6 +414,37 @@ textarea.export{width:100%;min-height:190px;font-family:var(--mono);font-size:12
 .review-badge.inaccuracy{--badge:#f7c631;--badge-ink:#2b1a02}
 .review-badge.mistake{--badge:#ffa459;--badge-ink:#2b1a02}
 .review-badge.blunder{--badge:#fa412d;--badge-ink:#fff}
+/* ── Report Card & Board Editor (Chess.com Part 2) ────────────────── */
+.report-card{display:grid;gap:8px}
+.rc-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.rc-head h3{margin:0;font-size:15px;font-weight:800}
+.rc-head span{font-size:11.5px;font-weight:600;color:var(--muted)}
+.rc-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.rc-player{border-radius:8px;padding:10px 12px;border:1px solid var(--line-soft);background:rgba(255,255,255,.03);min-width:0}
+.rc-player.b{background:#403d39}
+.rc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:800}
+.rc-top em{font-style:normal;font-weight:800;color:var(--brand-light);background:rgba(129,182,76,.15);padding:2px 7px;border-radius:4px;font-size:11px}
+.rc-skill{display:grid;grid-template-columns:68px minmax(0,1fr) 30px;align-items:center;gap:8px;margin-top:7px;font-size:11.5px;font-weight:600;color:var(--muted)}
+.rc-skill i{display:block;height:6px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}
+.rc-skill i b{display:block;height:100%;border-radius:999px;background:var(--brand)}
+.rc-skill em{font-style:normal;text-align:right;font-weight:700;color:var(--soft);font-variant-numeric:tabular-nums}
+.rc-takeaways{margin:8px 0 0;padding-left:16px;font-size:12px;font-weight:600;color:var(--soft);line-height:1.45}
+.rc-takeaways li{margin-top:2px}
+.ed-wrap{display:grid;gap:10px}
+.ed-layout{display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:14px;align-items:start}
+.ed-board{position:relative;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));aspect-ratio:1/1;width:100%;border-radius:5px;overflow:hidden;border:1px solid var(--line-soft)}
+.ed-board .sq{cursor:pointer}
+.ed-board .piece{width:84%;height:84%}
+.ed-palette{display:flex;flex-wrap:wrap;gap:5px}
+.ed-palette button{width:40px;height:40px;padding:4px;display:grid;place-items:center;background:var(--panel-2);border-radius:6px;box-shadow:0 2px 0 #1f1d1b}
+.ed-palette button.sel{outline:2px solid var(--brand-light);background:#474441}
+.ed-palette button img{width:30px;height:30px;display:block}
+.ed-palette button.trash{font-size:16px;color:#ff9a90;font-weight:800}
+.ed-controls{display:grid;gap:8px}
+.ed-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ed-row label{font-size:12px;font-weight:700;color:var(--muted);display:inline-flex;align-items:center;gap:4px}
+.ed-fen{width:100%;font-family:var(--mono);font-size:12px}
+.pill.pts{color:var(--brand-light)}
 /* ── Footer & mobile bar ──────────────────────────────────────────── */
 footer{padding:6px 16px 18px;text-align:center;font-size:12px;color:var(--dim)}
 footer a{color:var(--muted);text-decoration:none}
@@ -474,6 +505,8 @@ footer a:hover{color:#fff;text-decoration:underline}
   .modal-review{padding:14px 12px calc(16px + env(safe-area-inset-bottom))}
   .review-head h2{font-size:20px}
   .review-summary{grid-template-columns:1fr}
+  .rc-grid{grid-template-columns:1fr}
+  .ed-layout{grid-template-columns:1fr}
   .review-layout{grid-template-columns:1fr}
   .review-board-wrap{position:static;max-width:300px;width:100%;margin:0 auto}
   .review-scroll{max-height:300px}
@@ -530,6 +563,7 @@ footer a:hover{color:#fff;text-decoration:underline}
   <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M9.9 9.9a3 3 0 1 0 4.2 4.2"/><path d="M10.7 5.1A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.7"/><path d="M6.6 6.6A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><line x1="2" x2="22" y1="2" y2="22"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 16v-5M12 16V8M17 16v-8"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="11" cy="11" r="3"/><path d="m13.5 13.5 2.5 2.5"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" x2="12.01" y1="17" y2="17"/></symbol>
@@ -573,6 +607,7 @@ footer a:hover{color:#fff;text-decoration:underline}
   <div class="nav-tools">
     <button id="btn-nav-analyse" class="nav-btn"><svg class="ic"><use href="#i-chart"/></svg><span>Analyse</span></button>
     <button id="btn-nav-review" class="nav-btn"><svg class="ic"><use href="#i-scan"/></svg><span>Game Review</span></button>
+    <button id="btn-nav-editor" class="nav-btn"><svg class="ic"><use href="#i-edit"/></svg><span>Board Editor</span></button>
     <button id="btn-nav-import" class="nav-btn"><svg class="ic"><use href="#i-upload"/></svg><span>Import</span></button>
   </div>
   <div class="nav-foot">
@@ -678,6 +713,7 @@ footer a:hover{color:#fff;text-decoration:underline}
           <div class="row setup-row" id="puzzle-row" style="display:none">
             <div class="field grow"><label for="puzzle-select">Puzzle</label><select id="puzzle-select"></select></div>
             <span class="pill" id="puzzle-info"></span>
+            <span class="pill pts" id="puzzle-points"></span>
             <button id="btn-puzzle-restart" class="secondary" type="button" title="Restart this puzzle"><svg class="ic"><use href="#i-rotate"/></svg>Restart</button>
             <button id="btn-puzzle-next" class="primary" type="button" title="Start the next puzzle"><svg class="ic"><use href="#i-play"/></svg>Next</button>
           </div>
@@ -744,6 +780,7 @@ footer a:hover{color:#fff;text-decoration:underline}
             <button id="btn-pgn" class="secondary" type="button"><svg class="ic"><use href="#i-file"/></svg>PGN</button>
             <button id="btn-fen" class="secondary" type="button"><svg class="ic"><use href="#i-hash"/></svg>FEN</button>
             <button id="btn-import" class="secondary" type="button"><svg class="ic"><use href="#i-upload"/></svg>Import</button>
+            <button id="btn-editor" class="secondary" type="button"><svg class="ic"><use href="#i-edit"/></svg>Editor</button>
             <button id="btn-copy" class="secondary" type="button"><svg class="ic"><use href="#i-copy"/></svg>Copy PGN</button>
             <button id="btn-review2" class="primary" type="button"><svg class="ic"><use href="#i-scan"/></svg>Game Review</button>
           </div>
