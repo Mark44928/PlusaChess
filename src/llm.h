@@ -79,8 +79,18 @@ inline bool saveExport(const std::string& filename, const std::string& text,
 // the UI thread — termux-clipboard-set wakes the Termux:API app and takes
 // seconds on Android (measured 3-9 s here), which used to freeze the TUI.
 // Bounded by `timeout` so a wedged Termux:API can't keep a worker alive.
+inline std::string shellSingleQuote(const std::string& value) {
+    std::string out = "'";
+    for (const char c : value) {
+        if (c == '\'') out += "'\\''";
+        else out += c;
+    }
+    out += "'";
+    return out;
+}
+
 inline bool copyToClipboard(const std::string& path) {
-    return std::system(("timeout 15 termux-clipboard-set < '" + path + "' 2>/dev/null").c_str()) == 0;
+    return std::system(("timeout 15 termux-clipboard-set < " + shellSingleQuote(path) + " 2>/dev/null").c_str()) == 0;
 }
 
 // Synchronous convenience wrapper: write + clipboard, one-line status.
